@@ -6,7 +6,7 @@ import {
   faChartLine, faShieldHalved, faPaperPlane, faFloppyDisk, faArrowRight, faStar,
   faCircleInfo, faBars, faXmark, faCheck, faRotate, faFileLines, faKey, faTrash,
   faPen, faCertificate, faBullhorn, faBan, faDownload, faBook, faComments, faEye,
-  faRobot, faRightFromBracket, faRightToBracket
+  faRobot, faRightFromBracket, faRightToBracket, faCirclePlay, faAt, faWallet, faUpload, faLink
 } from '@fortawesome/free-solid-svg-icons';
 import './style.css';
 import { apiCall, fetchMe, loginWithTelegram, logout, prettySize, uploadToR2 } from './lib/api.js';
@@ -14,6 +14,7 @@ import { markdownToSafeHtml } from './lib/richText.js';
 
 const NAV = [
   ['home', faHouse, 'Bosh sahifa'],
+  ['media', faCirclePlay, 'Media'],
   ['news', faBullhorn, 'Yangiliklar'],
   ['mentors', faGraduationCap, 'Mentorlar'],
   ['market', faStore, 'Market'],
@@ -26,20 +27,22 @@ const NAV = [
   ['admin', faShieldHalved, 'Admin']
 ];
 
-const PUBLIC_TABS = new Set(['home', 'news', 'mentors', 'mentor', 'market', 'material', 'search', 'about']);
+const PUBLIC_TABS = new Set(['home', 'media', 'news', 'mentors', 'mentor', 'market', 'material', 'search', 'about', 'handle']);
 
 function parseRoute() {
   const parts = window.location.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
   const tab = parts[0] || 'home';
   const id = parts[1] || '';
+  if (tab.startsWith('@') && tab.length > 1) return { tab: 'handle', p: { username: tab.slice(1) } };
   if (tab === 'material' && id) return { tab: 'material', p: { id } };
   if (tab === 'mentor' && id) return { tab: 'mentor', p: { id } };
   if (tab === 'chats' && id) return { tab: 'chats', p: { peer: id } };
-  return { tab: ['home', 'news', 'mentors', 'market', 'chats', 'games', 'daily', 'progress', 'profile', 'settings', 'about', 'search', 'admin'].includes(tab) ? tab : 'home', p: {} };
+  return { tab: ['home', 'media', 'news', 'mentors', 'market', 'chats', 'games', 'daily', 'progress', 'profile', 'settings', 'about', 'search', 'admin'].includes(tab) ? tab : 'home', p: {} };
 }
 
 function buildPath(tab, p = {}) {
   if (tab === 'home') return '/';
+  if (tab === 'handle' && p.username) return `/@${String(p.username).replace(/^@+/, '')}`;
   if (tab === 'material' && p.id) return `/material/${p.id}`;
   if (tab === 'mentor' && p.id) return `/mentor/${p.id}`;
   if (tab === 'chats' && p.peer) return `/chats/${p.peer}`;
@@ -327,10 +330,13 @@ function ChatsPage({ cx, peerParam }) {
   const peerStr = String(peer || '');
   const isAI = peerStr === 'uzfps_ai';
   const isSys = peerStr === 'teachforward_sys';
+  const isChannel = peerStr === 'news_channel';
+  const isWallet = peerStr === 'wallet_sys';
+  const isReadOnly = isSys || isChannel || isWallet;
   const activePeer = list.find(x => String(x.id) === peerStr);
 
   const loadList = () => cx.call('chat.list').then(r => r && setList(r));
-  const loadMsgs = p => p && cx.call('chat.messages', { peer: p }).then(r => { if (r) { setMsgs(r); if (String(p) === 'teachforward_sys') loadList(); } });
+  const loadMsgs = p => p && cx.call('chat.messages', { peer: p }).then(r => { if (r) { setMsgs(r); if (String(p) === 'teachforward_sys' || String(p) === 'news_channel') loadList(); } });
 
   useEffect(() => { loadList(); }, []);
   useEffect(() => { if (peerParam) setPeer(peerParam); }, [peerParam]);
@@ -355,7 +361,7 @@ function ChatsPage({ cx, peerParam }) {
   }, [animateId]);
 
   const send = async () => {
-    if (!body.trim() || sending || isSys) return;
+    if (!body.trim() || sending || isReadOnly) return;
     setSending(true);
     try {
       const r = await cx.call('chat.send', { peer, body: body.trim() });
@@ -397,6 +403,8 @@ function ChatsPage({ cx, peerParam }) {
 
   const renderAvatar = u => {
     if (u.is_system) return <span className="chat-av sys">TF</span>;
+    if (u.is_channel) return <span className="chat-av chan"><I icon={faBullhorn} /></span>;
+    if (u.is_wallet) return <span className="chat-av wallet"><I icon={faWallet} /></span>;
     if (u.is_ai) return <span className="chat-av ai">AI</span>;
     if (u.avatar_url) return <img className="chat-av" src={u.avatar_url} alt="" />;
     return <span className="chat-av">{(u.name || 'U')[0]}</span>;
@@ -410,7 +418,7 @@ function ChatsPage({ cx, peerParam }) {
           {list.map(u => {
             const active = String(u.id) === peerStr;
             return (
-              <button key={u.id} type="button" className={`tf-chat-row ${active ? 'active' : ''} ${u.is_system ? 'is-sys' : ''} ${u.is_ai ? 'is-ai' : ''}`} onClick={() => setPeer(u.is_system ? 'teachforward_sys' : u.is_ai ? 'uzfps_ai' : u.id)}>
+              <button key={u.id} type="button" className={`tf-chat-row ${active ? 'active' : ''} ${u.is_system ? 'is-sys' : ''} ${u.is_ai ? 'is-ai' : ''}`} onClick={() => setPeer(u.id)}>
                 {renderAvatar(u)}
                 <span className="tf-chat-row-body">
                   <span className="tf-chat-row-top">
@@ -441,8 +449,8 @@ function ChatsPage({ cx, peerParam }) {
               <button type="button" className="tf-chat-back" onClick={() => setPeer('')}>←</button>
               {activePeer ? renderAvatar(activePeer) : <span className="chat-av sys">{isSys ? 'TF' : isAI ? 'AI' : 'S'}</span>}
               <div className="tf-chat-head-meta">
-                <b className="tf-chat-name">{isSys ? 'TeachForward' : isAI ? 'UzFPS AI' : (activePeer?.name || 'Suhbat')}{(isSys || activePeer?.verified) && <VerifiedBadge />}</b>
-                <small>{isSys ? 'Rasmiy tizim bildirishnomalari' : isAI ? 'AI ta’lim yordamchisi' : 'Shaxsiy suhbat'}</small>
+                <b className="tf-chat-name">{isSys ? 'TeachForward' : isChannel ? 'Rasmiy kanal' : isWallet ? 'Hamyon' : isAI ? 'UzFPS AI' : (activePeer?.name || 'Suhbat')}{(isReadOnly || activePeer?.verified) && <VerifiedBadge />}</b>
+                <small>{isSys ? '@teachforward · Rasmiy tizim' : isChannel ? '@news · Rasmiy e’lonlar kanali' : isWallet ? '@wallet · Credits hamyoni' : isAI ? 'AI ta’lim yordamchisi' : (activePeer?.username ? '@' + activePeer.username : 'Shaxsiy suhbat')}</small>
               </div>
             </header>
 
@@ -451,14 +459,14 @@ function ChatsPage({ cx, peerParam }) {
               {msgs.map((m, i) => {
                 const prevDay = i > 0 ? fmtChatDay(msgs[i - 1].created_at) : '';
                 const curDay = fmtChatDay(m.created_at);
-                const mine = !isSys && Number(m.sender_id) === Number(cx.user?.id);
+                const mine = !isReadOnly && Number(m.sender_id) === Number(cx.user?.id);
                 const aiReply = isAI && m.role === 'assistant';
                 const text = aiReply && animateId === m.id ? typedText : m.body;
                 return (
                   <React.Fragment key={m.id}>
                     {curDay && curDay !== prevDay && <div className="tf-date-pill"><span>{curDay}</span></div>}
-                    <div className={`tf-bubble ${mine ? 'mine' : ''} ${isSys ? 'sys-card' : ''} ${aiReply ? 'ai-card' : ''}`}>
-                      {isSys && m.title && <div className="tf-sys-title">{m.title}</div>}
+                    <div className={`tf-bubble ${mine ? 'mine' : ''} ${isReadOnly ? 'sys-card' : ''} ${aiReply ? 'ai-card' : ''}`}>
+                      {isReadOnly && m.title && <div className="tf-sys-title">{m.title}</div>}
                       {m.image_url && <img className="chat-image" src={m.image_url} alt="" loading="lazy" />}
                       <div className="tf-bubble-body">{aiReply ? <AIFormattedText value={text} /> : <span className="prewrap">{text}</span>}</div>
                       {isSys && m.action_status && <div className="tf-sys-status">{m.action_status}</div>}
@@ -477,6 +485,18 @@ function ChatsPage({ cx, peerParam }) {
                           ))}
                         </div>
                       )}
+                      {isChannel && m.link_url && (
+                        <div className="tf-sys-actions">
+                          {m.link_url.startsWith('/') ? (
+                            <button type="button" className="tf-sys-btn primary" onClick={() => {
+                              const parts = m.link_url.replace(/^\/+/, '').split('/');
+                              cx.go(parts[0] || 'home', parts[0] === 'material' ? { id: parts[1] } : parts[0] === 'chats' ? { peer: parts[1] } : {});
+                            }}>{m.link_label || 'Ochish'}</button>
+                          ) : (
+                            <a className="tf-sys-btn primary" href={m.link_url} target="_blank" rel="noreferrer">{m.link_label || 'Havolani ochish'}</a>
+                          )}
+                        </div>
+                      )}
                       <small className="tf-bubble-time">{fmtChatTime(m.created_at)}</small>
                     </div>
                   </React.Fragment>
@@ -486,8 +506,8 @@ function ChatsPage({ cx, peerParam }) {
               <div ref={endRef} />
             </div>
 
-            {isSys ? (
-              <div className="tf-sys-footer"><VerifiedBadge /> Bu rasmiy bildirishnomalar kanali — javob yozish talab etilmaydi.</div>
+            {isReadOnly ? (
+              <div className="tf-sys-footer"><VerifiedBadge /> {isChannel ? 'Rasmiy kanal — faqat admin/owner e’lon joylaydi.' : isWallet ? 'Hamyon chati — v4.4 da chek va Credits shu yerda ishlaydi.' : 'Bu rasmiy bildirishnomalar kanali — javob yozish talab etilmaydi.'}</div>
             ) : (
               <div className="tf-chat-compose">
                 <textarea rows="1" placeholder={isAI ? 'UzFPS AI’ga savol yozing…' : 'Xabar yozing…'} value={body} onChange={e => setBody(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
@@ -501,9 +521,101 @@ function ChatsPage({ cx, peerParam }) {
   );
 }
 
+function MediaPage({ cx }) {
+  const [kind, setKind] = useState('all');
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    setLoading(true);
+    cx.call('media.list', { kind }).then(r => { if (r) setItems(r); setLoading(false); });
+  }, [kind]);
+  return (
+    <>
+      <Card title="Media" icon={faCirclePlay}>
+        <p className="muted" style={{ marginTop: 0 }}>
+          Barcha video, audio va podkastlar rasmiy <button type="button" className="link-inline" onClick={() => cx.go('handle', { username: 'media' })}><b>Media</b> <VerifiedBadge /> (@media)</button> nomidan joylanadi.
+        </p>
+        <Chips options={[['all', 'Hammasi'], ['video', 'Video'], ['audio', 'Audio'], ['podcast', 'Podkast'], ['document', 'Hujjat']]} value={kind} onChange={setKind} />
+      </Card>
+      {loading && <Card><p className="muted">Yuklanmoqda…</p></Card>}
+      {!loading && items.length === 0 && <Card><p className="muted">Hozircha media joylanmagan.</p></Card>}
+      <div className="tf-grid">
+        {items.map(m => (
+          <section className="card media-card" key={m.id}>
+            <div className="media-head">
+              <span className="chip active">{m.kind}</span>
+              <small className="muted"><I icon={faEye} /> {m.views}</small>
+            </div>
+            <h3 style={{ margin: '8px 0 4px' }}>{m.title}</h3>
+            {m.description && <p className="muted prewrap" style={{ marginTop: 0 }}>{m.description}</p>}
+            {m.source_type === 'youtube' && m.embed_url && (
+              <div className="media-frame"><iframe src={m.embed_url} title={m.title} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen /></div>
+            )}
+            {m.source_type === 'r2' && m.kind === 'video' && m.file_url && (
+              <video className="media-video" controls preload="metadata" src={m.file_url} />
+            )}
+            {m.source_type === 'r2' && (m.kind === 'audio' || m.kind === 'podcast') && m.file_url && (
+              <audio className="media-audio" controls preload="metadata" src={m.file_url} />
+            )}
+            {m.source_type === 'r2' && m.kind === 'document' && m.file_url && (
+              <a className="btn soft" href={m.file_url} target="_blank" rel="noreferrer"><I icon={faDownload} /> {m.file_name || 'Hujjatni ochish'}</a>
+            )}
+            {m.source_type === 'external' && m.external_url && (
+              <a className="btn soft" href={m.external_url} target="_blank" rel="noreferrer"><I icon={faLink} /> Media havolasini ochish</a>
+            )}
+            <div className="media-foot">
+              <small className="tf-chat-name"><b>Media</b> <VerifiedBadge /> · @media</small>
+              <small className="muted">{String(m.created_at || '').slice(0, 10)}</small>
+            </div>
+          </section>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function PublicProfilePage({ cx, username }) {
+  const [data, setData] = useState(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    setData(null); setMissing(false);
+    cx.call('profile.resolve', { username }).then(r => {
+      if (r) setData(r);
+      else setMissing(true);
+    });
+  }, [username]);
+  if (missing) return <Card title={`@${username}`} icon={faAt}><p className="muted">Bunday @username topilmadi.</p><Btn soft onClick={() => cx.go('home')}>Bosh sahifa</Btn></Card>;
+  if (!data) return <Card><p className="muted">Yuklanmoqda…</p></Card>;
+  return (
+    <Card>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+        {data.avatar_url
+          ? <img className="chat-av" style={{ width: 64, height: 64 }} src={data.avatar_url} alt="" />
+          : <span className={`chat-av ${data.slug === 'news_channel' ? 'chan' : data.slug === 'wallet_sys' ? 'wallet' : 'sys'}`} style={{ width: 64, height: 64, fontSize: 22 }}>{(data.name || '@')[0]}</span>}
+        <div>
+          <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>{data.name}{data.verified && <VerifiedBadge />}</h2>
+          <small className="muted">@{data.username}{data.aliases?.length > 1 ? ` · Aliaslar: ${data.aliases.filter(a => a !== data.username).map(a => '@' + a).join(', ')}` : ''}</small>
+        </div>
+      </div>
+      {data.description && <p className="prewrap" style={{ marginTop: 12 }}>{data.description}</p>}
+      {data.bio && <p className="prewrap" style={{ marginTop: 12 }}>{data.bio}</p>}
+      <div className="actions" style={{ marginTop: 12 }}>
+        {data.slug === 'media_sys' && <Btn icon={faCirclePlay} onClick={() => cx.go('media')}>Media bo‘limini ochish</Btn>}
+        {data.slug === 'news_channel' && <Btn icon={faBullhorn} onClick={() => cx.go('chats', { peer: 'news_channel' })}>Rasmiy kanalni ochish</Btn>}
+        {data.slug === 'wallet_sys' && <Btn icon={faWallet} onClick={() => cx.go('chats', { peer: 'wallet_sys' })}>Hamyonni ochish</Btn>}
+        {data.slug === 'teachforward_sys' && <Btn icon={faComments} onClick={() => cx.go('chats', { peer: 'teachforward_sys' })}>Tizim chatini ochish</Btn>}
+        {data.type !== 'official' && data.id && Number(data.id) !== Number(cx.user?.id) && (
+          <Btn icon={faComments} onClick={() => cx.go('chats', { peer: data.id })}>Xabar yozish</Btn>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 function ProfilePage({ cx }) {
   const u = cx.user;
   const [f, setF] = useState({ first_name: u.first_name, last_name: u.last_name, grade: u.grade, bio: u.bio, topics: u.topics, availability: u.availability, experience: u.experience, show_last_name: u.show_last_name });
+  const [uname, setUname] = useState(u.username || '');
   const set = (k, v) => setF(x => ({ ...x, [k]: v }));
   const onAvatar = async e => {
     const file = e.target.files?.[0];
@@ -528,6 +640,17 @@ function ProfilePage({ cx }) {
           <Btn soft danger icon={faRightFromBracket} onClick={cx.doLogout}>Chiqish</Btn>
         </div>
       </Card>
+      <Card title="@username va profil havolasi" icon={faAt}>
+        <Field label="Username (4–20 ta kichik harf, raqam yoki _)" value={uname} onChange={setUname} placeholder="masalan: ali_dev" />
+        <p className="muted" style={{ marginTop: 0 }}>
+          Havolangiz: <b>teachforward.online/@{String(uname || u.username || 'username').toLowerCase().replace(/^@+/, '')}</b>
+          <br /><small>30 kunda 1 marta o‘zgartirish mumkin. Rasmiy nomlar tizim uchun band qilingan.</small>
+        </p>
+        <div className="actions">
+          <Btn icon={faCheck} onClick={async () => { const r = await cx.call('profile.username', { username: uname }); if (r) { cx.say(r.message); cx.reloadMe(); } }}>Username saqlash</Btn>
+          {u.username && <Btn soft onClick={() => cx.go('handle', { username: u.username })}>Profilimni ko‘rish</Btn>}
+        </div>
+      </Card>
       <Card title="Ulangan akkauntlar" icon={faKey}>
         <p>Google: <b>{u.google_linked ? 'Ulangan ✅' : 'Ulanmagan'}</b></p>
         {!u.google_linked && <a className="btn soft" href="/api/auth/link/google?return_to=/profile">Google akkauntni ulash</a>}
@@ -542,8 +665,14 @@ function AdminPage({ cx }) {
   const [sub, setSub] = useState('overview');
   const [data, setData] = useState(null);
   const [aiForm, setAiForm] = useState({ id: 0, name: '', provider: 'groq', models: '', default_model: '', api_key: '', base_url: '', is_default: true });
+  const [brForm, setBrForm] = useState({ target_role: 'all', title: '', body: '', link_url: '', link_label: '' });
+  const [mdForm, setMdForm] = useState({ title: '', description: '', kind: 'video', source_type: 'youtube', external_url: '', r2_key: '', file_name: '', mime_type: '', file_size: 0, category: '' });
+  const [uploading, setUploading] = useState(false);
   const load = () => {
-    const action = sub === 'ai-tools' ? 'owner.ai.keys' : ({ overview: 'admin.overview', pending: 'admin.pending', users: 'admin.users' }[sub] || 'admin.overview');
+    const action = sub === 'ai-tools' ? 'owner.ai.keys'
+      : sub === 'broadcast' ? 'broadcast.list'
+      : sub === 'media' ? 'media.list'
+      : ({ overview: 'admin.overview', pending: 'admin.pending', users: 'admin.users' }[sub] || 'admin.overview');
     cx.call(action).then(r => r && setData(r));
   };
   useEffect(() => { load(); }, [sub]);
@@ -554,7 +683,7 @@ function AdminPage({ cx }) {
   };
   return (
     <>
-      <Chips options={[['overview', 'Umumiy'], ['pending', 'Tasdiqlash'], ['users', 'Foydalanuvchilar'], ...(cx.user?.is_owner ? [['ai-tools', 'AI Tools']] : [])]} value={sub} onChange={setSub} />
+      <Chips options={[['overview', 'Umumiy'], ['pending', 'Tasdiqlash'], ['broadcast', 'Broadcast'], ['media', 'Media'], ['users', 'Foydalanuvchilar'], ...(cx.user?.is_owner ? [['ai-tools', 'AI Tools']] : [])]} value={sub} onChange={setSub} />
       {sub === 'overview' && data && (
         <Card title="Umumiy statistika" icon={faShieldHalved}>
           <div className="stats s3">
@@ -579,6 +708,53 @@ function AdminPage({ cx }) {
           {(data || []).map(u => (
             <div className="row" key={u.id}><span><b>{u.name}</b><small> · {u.email || u.username || u.id}</small></span><Btn soft danger={!u.is_banned} icon={faBan} onClick={async () => { await cx.call('admin.ban', { id: u.id, banned: !u.is_banned }); load(); }}>{u.is_banned ? 'Ochish' : 'Bloklash'}</Btn></div>
           ))}
+        </Card>
+      )}
+      {sub === 'broadcast' && (
+        <Card title="Rasmiy kanalga Broadcast (@news)" icon={faBullhorn}>
+          <label className="field"><span>Kimga yuborilsin?</span><select value={brForm.target_role} onChange={e => setBrForm(x => ({ ...x, target_role: e.target.value }))}><option value="all">Hammaga</option><option value="student">O‘quvchilarga</option><option value="mentor">Mentorlarga</option><option value="admin">Adminlarga</option></select></label>
+          <Field label="Sarlavha (ixtiyoriy)" value={brForm.title} onChange={v => setBrForm(x => ({ ...x, title: v }))} />
+          <Field area rows={4} label="Xabar matni" value={brForm.body} onChange={v => setBrForm(x => ({ ...x, body: v }))} />
+          <Field label="Havola (ixtiyoriy, masalan /media yoki https://...)" value={brForm.link_url} onChange={v => setBrForm(x => ({ ...x, link_url: v }))} />
+          <Field label="Tugma matni (ixtiyoriy)" value={brForm.link_label} onChange={v => setBrForm(x => ({ ...x, link_label: v }))} />
+          <Btn icon={faPaperPlane} onClick={async () => { const r = await cx.call('admin.broadcast.send', brForm); if (r) { cx.say(r.message); setBrForm({ target_role: 'all', title: '', body: '', link_url: '', link_label: '' }); load(); } }}>Kanalga yuborish</Btn>
+          <div className="list" style={{ marginTop: 14 }}>
+            {(Array.isArray(data) ? data : []).map(b => (
+              <div className="row" key={b.id}><span><b>{b.title || 'E’lon'}</b> <small>({b.target_role})</small><br /><small className="muted">{String(b.body || '').slice(0, 90)}</small></span><Btn soft danger icon={faTrash} onClick={async () => { await cx.call('admin.broadcast.delete', { id: b.id }); load(); }} /></div>
+            ))}
+          </div>
+        </Card>
+      )}
+      {sub === 'media' && (
+        <Card title="Media joylash (@media)" icon={faCirclePlay}>
+          <p className="muted" style={{ marginTop: 0 }}>Joylangan barcha media saytda <b>Media</b> <VerifiedBadge /> nomidan chiqadi. Katta videolar uchun YouTube Unlisted tavsiya etiladi.</p>
+          <Field label="Sarlavha" value={mdForm.title} onChange={v => setMdForm(x => ({ ...x, title: v }))} />
+          <Field area label="Tavsif" value={mdForm.description} onChange={v => setMdForm(x => ({ ...x, description: v }))} />
+          <label className="field"><span>Turi</span><select value={mdForm.kind} onChange={e => setMdForm(x => ({ ...x, kind: e.target.value }))}><option value="video">Video</option><option value="audio">Audio</option><option value="podcast">Podkast</option><option value="document">Hujjat (PDF)</option></select></label>
+          <label className="field"><span>Manba</span><select value={mdForm.source_type} onChange={e => setMdForm(x => ({ ...x, source_type: e.target.value }))}><option value="youtube">YouTube (havola)</option><option value="r2">Fayl yuklash (R2, max 25 MB)</option><option value="external">Tashqi havola</option></select></label>
+          {mdForm.source_type !== 'r2' ? (
+            <Field label={mdForm.source_type === 'youtube' ? 'YouTube havolasi' : 'https:// havola'} value={mdForm.external_url} onChange={v => setMdForm(x => ({ ...x, external_url: v }))} placeholder="https://youtu.be/..." />
+          ) : (
+            <label className="field"><span><I icon={faUpload} /> Fayl tanlang (max 25 MB)</span><input type="file" onChange={async e => {
+              const file = e.target.files?.[0]; if (!file) return;
+              setUploading(true);
+              try {
+                const up = await uploadToR2(file, 'media');
+                setMdForm(x => ({ ...x, r2_key: up.key, file_name: up.file_name, mime_type: up.mime_type, file_size: up.file_size }));
+                cx.say(`Yuklandi: ${up.file_name}`);
+              } catch (err) { cx.setError(err.message); }
+              finally { setUploading(false); }
+            }} />{mdForm.file_name && <small className="muted">{mdForm.file_name} ({prettySize(mdForm.file_size)})</small>}</label>
+          )}
+          <Btn icon={faFloppyDisk} disabled={uploading} onClick={async () => {
+            const r = await cx.call('admin.media.save', mdForm);
+            if (r) { cx.say(r.message); setMdForm({ title: '', description: '', kind: 'video', source_type: 'youtube', external_url: '', r2_key: '', file_name: '', mime_type: '', file_size: 0, category: '' }); load(); }
+          }}>{uploading ? 'Yuklanmoqda…' : 'Joylashtirish'}</Btn>
+          <div className="list" style={{ marginTop: 14 }}>
+            {(Array.isArray(data) ? data : []).map(m => (
+              <div className="row" key={m.id}><span><b>{m.title}</b> <small>· {m.kind} · {m.source_type}</small></span><Btn soft danger icon={faTrash} onClick={async () => { await cx.call('admin.media.delete', { id: m.id }); load(); }} /></div>
+            ))}
+          </div>
         </Card>
       )}
       {sub === 'ai-tools' && cx.user?.is_owner && (
@@ -677,6 +853,8 @@ function App() {
     </Card>
   ) : ({
     home: <HomePage cx={cx} />,
+    media: <MediaPage cx={cx} />,
+    handle: <PublicProfilePage cx={cx} username={route.p.username} />,
     news: <SimpleListPage cx={cx} title="Yangiliklar" icon={faBullhorn} action="news.list" render={n => <article className="item" key={n.id}><p className="prewrap">{n.text}</p><small>{String(n.created_at || '').slice(0, 10)}</small></article>} />,
     mentors: <SimpleListPage cx={cx} title="Mentorlar" icon={faGraduationCap} action="mentors.list" render={m => <article className="item" key={m.id} onClick={() => go('mentor', { id: m.id })}><b>{m.name}</b><p>{m.topics}</p><small>⭐ {m.mentor_rating} ({m.mentor_votes})</small></article>} />,
     market: <MarketPage cx={cx} />,

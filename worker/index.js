@@ -13,8 +13,24 @@ import { askUzFPSAI, safeAIKeyRecord } from './ai.js';
 const CATEGORIES = ['Matematika', 'Fizika', 'Kimyo', 'Biologiya', 'Tarix', 'Ona tili', 'Ingliz tili', 'Informatika', 'Imtihonga tayyorgarlik', 'Boshqa'];
 const GRADES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', 'Boshqa'];
 const MAX_PRICE = 10000;
-const ALLOWED_PUBLIC_ACTIONS = new Set(['public.home', 'news.list', 'mentors.list', 'mentor.profile', 'market.list', 'materials.view', 'about', 'search']);
-const PUBLIC_R2_PREFIXES = ['avatars/', 'certs/'];
+const ALLOWED_PUBLIC_ACTIONS = new Set(['public.home', 'news.list', 'mentors.list', 'mentor.profile', 'market.list', 'materials.view', 'about', 'search', 'profile.resolve', 'media.list', 'media.view', 'broadcast.list']);
+const PUBLIC_R2_PREFIXES = ['avatars/', 'certs/', 'media/'];
+const RESERVED_USERNAMES = new Set([
+  'teachforward', 'teach', 'forward', 'teach_forward', 'tf',
+  'wallet', 'hamyon', 'kashelyok',
+  'news', 'thenews', 'yangiliklar', 'rasmiy', 'kanal', 'channel',
+  'media', 'muhammadali', 'toshpulatov', 'toshpolatov', 'owner', 'admin',
+  'support', 'yordam', 'moderator', 'official', 'bot', 'credits', 'credit',
+  'api', 'login', 'logout', 'auth', 'my', 'settings', 'profile', 'chats',
+  'market', 'mentors', 'games', 'search', 'progress', 'material', 'uzfps'
+]);
+const normalizeUsername = v => String(v || '').trim().toLowerCase().replace(/^@+/, '');
+const isValidUsername = u => /^[a-z0-9_]{4,20}$/.test(u);
+function toYouTubeEmbed(url) {
+  const s = String(url || '').trim();
+  const m = s.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([A-Za-z0-9_-]{11})/);
+  return m ? `https://www.youtube.com/embed/${m[1]}` : '';
+}
 
 const nowIso = () => new Date().toISOString();
 const int = v => Math.floor(Number(v) || 0);
@@ -56,6 +72,8 @@ function safeUser(user, env, isAdmin = false) {
     first_name: user.first_name || '',
     last_name: user.last_name || '',
     username: user.username || '',
+    username_updated_at: user.username_updated_at || '',
+    verified: isOwnerUser(user, env),
     avatar_url: user.avatar_key ? `/api/files/${user.avatar_key}` : '',
     grade: user.grade || '',
     bio: user.bio || '',
@@ -376,12 +394,15 @@ async function handleFileRoutes(request, env, url) {
     const file = form.get('file');
     const folder = str(form.get('folder') || 'uploads', 24);
     if (!file || typeof file === 'string') return fail('Fayl tanlanmagan.');
-    const allowedFolders = new Set(['avatars', 'certs', 'chats', 'materials']);
+    const allowedFolders = new Set(['avatars', 'certs', 'chats', 'materials', 'media']);
     const safeFolder = allowedFolders.has(folder) ? folder : 'uploads';
     if (safeFolder === 'materials' && user.mentor_status !== 'approved' && !(await isAdminUser(user, env))) {
       return fail('Material yuklash uchun tasdiqlangan mentor bo‘lishingiz kerak.', 'FORBIDDEN', 403);
     }
-    const maxBytes = safeFolder === 'materials' ? 25 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (safeFolder === 'media' && !(await isAdminUser(user, env))) {
+      return fail('Media yuklash faqat admin va owner uchun.', 'FORBIDDEN', 403);
+    }
+    const maxBytes = (safeFolder === 'materials' || safeFolder === 'media') ? 25 * 1024 * 1024 : 5 * 1024 * 1024;
     if (file.size > maxBytes) return fail(`Fayl hajmi ${Math.round(maxBytes / 1048576)} MB dan oshmasin.`);
 
     const ext = (file.name.split('.').pop() || 'bin').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'bin';
@@ -495,6 +516,139 @@ async function handleApi(request, env) {
       certificates: (certs.results || []).map(c => ({ ...c, image_url: c.image_key ? `/api/files/${c.image_key}` : c.image_url })),
       latestMaterials: (latest.results || []).map(pubMaterial)
     });
+  }
+
+  if (action === 'profile.resolve') {
+    const uname = normalizeUsername(input.username);
+    if (!uname) return fail('Username kiriting.');
+    const alias = await env.DB.prepare('SELECT * FROM username_aliases WHERE alias = ?').bind(uname).first();
+    if (alias) {
+      if (alias.target_type === 'official') {
+        const oa = await env.DB.prepare('SELECT * FROM official_accounts WHERE slug = ?').bind(alias.target_id).first();
+        if (oa) {
+          const aliases = await env.DB.prepare("SELECT alias FROM username_aliases WHERE target_type = 'official' AND target_id = ?").bind(oa.slug).all();
+          return ok({
+            type: 'official',
+            slug: oa.slug,
+            name: oa.display_name,
+            username: oa.primary_username,
+            aliases: (aliases.results || []).map(a => a.alias),
+            verified: true,
+            verified_type: oa.verified_type,
+            description: oa.description,
+            avatar_color: oa.avatar_color
+          });
+        }
+      }
+      if (alias.target_type === 'owner') {
+        const oUser = (env.OWNER_TG_ID
+          ? await env.DB.prepare('SELECT * FROM users WHERE tg_id = ?').bind(Number(env.OWNER_TG_ID)).first()
+          : null) || (env.OWNER_EMAIL
+          ? await env.DB.prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?)').bind(String(env.OWNER_EMAIL)).first()
+          : null);
+        if (oUser) {
+          return ok({
+            type: 'owner',
+            id: oUser.id,
+            name: displayName(oUser) || 'Muhammadali',
+            username: 'muhammadali',
+            aliases: ['muhammadali', 'toshpulatov', 'toshpolatov', 'owner', 'admin'],
+            avatar_url: oUser.avatar_key ? `/api/files/${oUser.avatar_key}` : '',
+            bio: oUser.bio || 'TeachForward asoschisi.',
+            verified: true,
+            is_owner: true
+          });
+        }
+      }
+    }
+    const found = await env.DB.prepare('SELECT * FROM users WHERE LOWER(username) = ? AND is_banned = 0').bind(uname).first();
+    if (!found) return fail('Bunday @username topilmadi.');
+    return ok({
+      type: 'user',
+      id: found.id,
+      name: found.mentor_status === 'approved' ? publicName(found) : displayName(found),
+      username: found.username,
+      avatar_url: found.avatar_key ? `/api/files/${found.avatar_key}` : '',
+      bio: found.bio || '',
+      grade: found.grade || '',
+      mentor_status: found.mentor_status || 'none',
+      mentor_rating: Number(found.mentor_rating || 0),
+      mentor_votes: Number(found.mentor_votes || 0),
+      verified: isOwnerUser(found, env)
+    });
+  }
+
+  // Media ✓ (@media) — public list & view
+  if (action === 'media.list') {
+    const kind = str(input.kind, 20);
+    const { results } = kind && kind !== 'all'
+      ? await env.DB.prepare("SELECT id, title, description, kind, source_type, r2_key, external_url, file_name, mime_type, file_size, category, views, status, created_at FROM media_items WHERE status = 'published' AND kind = ? ORDER BY id DESC LIMIT 60").bind(kind).all()
+      : await env.DB.prepare("SELECT id, title, description, kind, source_type, r2_key, external_url, file_name, mime_type, file_size, category, views, status, created_at FROM media_items WHERE status = 'published' ORDER BY id DESC LIMIT 60").all();
+    return ok((results || []).map(m => ({
+      ...m,
+      author_name: 'Media',
+      author_username: 'media',
+      author_verified: true,
+      file_url: m.r2_key ? `/api/files/${m.r2_key}` : '',
+      embed_url: m.source_type === 'youtube' ? toYouTubeEmbed(m.external_url) : ''
+    })));
+  }
+
+  if (action === 'media.view') {
+    const mid = int(input.id);
+    const m = await env.DB.prepare("SELECT id, title, description, kind, source_type, r2_key, external_url, file_name, mime_type, file_size, category, views, status, created_at FROM media_items WHERE id = ? AND status = 'published'").bind(mid).first();
+    if (!m) return fail('Media topilmadi.');
+    try { await env.DB.prepare('UPDATE media_items SET views = views + 1 WHERE id = ?').bind(mid).run(); } catch {}
+    return ok({
+      ...m,
+      views: Number(m.views || 0) + 1,
+      author_name: 'Media',
+      author_username: 'media',
+      author_verified: true,
+      file_url: m.r2_key ? `/api/files/${m.r2_key}` : '',
+      embed_url: m.source_type === 'youtube' ? toYouTubeEmbed(m.external_url) : ''
+    });
+  }
+
+  // Broadcasts (Rasmiy kanal ✓ / @news)
+  if (action === 'broadcast.list') {
+    const roles = ['all'];
+    if (user) {
+      roles.push('student');
+      if (user.mentor_status === 'approved') roles.push('mentor');
+      if (admin) roles.push('admin');
+    }
+    const ph = roles.map(() => '?').join(',');
+    const { results } = await env.DB.prepare(`SELECT * FROM broadcasts WHERE target_role IN (${ph}) ORDER BY id DESC LIMIT 60`).bind(...roles).all();
+    const list = results || [];
+    if (user && list.length) {
+      const topId = Number(list[0].id || 0);
+      await env.DB.prepare(
+        'INSERT INTO broadcast_reads (user_id, last_read_id, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET last_read_id = MAX(last_read_id, excluded.last_read_id), updated_at = excluded.updated_at'
+      ).bind(user.id, topId, nowIso()).run();
+    }
+    return ok(list);
+  }
+
+  // User's unique @username update (30-day cooldown)
+  if (action === 'profile.username') {
+    const uname = normalizeUsername(input.username);
+    if (!isValidUsername(uname)) return fail('Username 4–20 ta kichik lotin harfi, raqam yoki _ dan iborat bo‘lsin.');
+    if (!owner && RESERVED_USERNAMES.has(uname)) return fail('Bu @username rasmiy tizim uchun band qilingan.');
+    const aliasHit = await env.DB.prepare('SELECT target_type FROM username_aliases WHERE alias = ?').bind(uname).first();
+    if (aliasHit && !(owner && aliasHit.target_type === 'owner')) return fail('Bu @username band qilingan.');
+    const taken = await env.DB.prepare('SELECT id FROM users WHERE LOWER(username) = ? AND id != ?').bind(uname, user.id).first();
+    if (taken) return fail('Bu @username boshqa foydalanuvchiga tegishli.');
+    if (!owner && user.username && user.username_updated_at) {
+      const lastMs = Date.parse(user.username_updated_at) || 0;
+      const diffDays = (Date.now() - lastMs) / 86400000;
+      if (diffDays < 30 && normalizeUsername(user.username) !== uname) {
+        return fail(`@username ni 30 kunda 1 marta o‘zgartirish mumkin (${Math.ceil(30 - diffDays)} kun qoldi).`);
+      }
+    }
+    await env.DB.prepare('UPDATE users SET username = ?, username_updated_at = ? WHERE id = ?').bind(uname, nowIso(), user.id).run();
+    const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
+    return ok({ message: `@${uname} saqlandi!`, user: safeUser(updated, env, admin) });
   }
 
   if (action === 'profile.onboard' || action === 'profile.update') {
@@ -752,11 +906,22 @@ async function handleApi(request, env) {
         created_at: last.created_at
       });
     }
-    const [aiLast, sysLast, sysUnread] = await Promise.all([
+    const roles = ['all', 'student'];
+    if (user.mentor_status === 'approved') roles.push('mentor');
+    if (admin) roles.push('admin');
+    const ph = roles.map(() => '?').join(',');
+    const [aiLast, sysLast, sysUnread, brLast, brRead] = await Promise.all([
       env.DB.prepare('SELECT body, created_at FROM ai_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1').bind(uid).first(),
       env.DB.prepare('SELECT title, body, created_at FROM system_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1').bind(uid).first(),
-      env.DB.prepare("SELECT COUNT(*) as c FROM system_messages WHERE user_id = ? AND (read_at IS NULL OR read_at = '')").bind(uid).first()
+      env.DB.prepare("SELECT COUNT(*) as c FROM system_messages WHERE user_id = ? AND (read_at IS NULL OR read_at = '')").bind(uid).first(),
+      env.DB.prepare(`SELECT id, title, body, created_at FROM broadcasts WHERE target_role IN (${ph}) ORDER BY id DESC LIMIT 1`).bind(...roles).first(),
+      env.DB.prepare('SELECT last_read_id FROM broadcast_reads WHERE user_id = ?').bind(uid).first()
     ]);
+    let newsUnread = 0;
+    if (brLast && Number(brLast.id) > Number(brRead?.last_read_id || 0)) {
+      const nu = await env.DB.prepare(`SELECT COUNT(*) as c FROM broadcasts WHERE id > ? AND target_role IN (${ph})`).bind(Number(brRead?.last_read_id || 0), ...roles).first();
+      newsUnread = Number(nu?.c || 0);
+    }
     out.unshift({
       id: 'uzfps_ai',
       name: 'UzFPS AI',
@@ -766,9 +931,29 @@ async function handleApi(request, env) {
       is_ai: true
     });
     out.unshift({
+      id: 'wallet_sys',
+      name: 'Hamyon',
+      username: '@wallet',
+      last: 'Credits balansi va chek so‘rovlari (tez orada v4.4).',
+      created_at: '',
+      is_official: true,
+      is_wallet: true,
+      verified: true
+    });
+    out.unshift({
+      id: 'news_channel',
+      name: 'Rasmiy kanal',
+      username: '@news',
+      last: brLast ? (brLast.title || String(brLast.body || '').slice(0, 90)) : 'Rasmiy e’lonlar va yangiliklar shu yerda.',
+      created_at: brLast?.created_at || '',
+      is_channel: true,
+      verified: true,
+      unread: newsUnread
+    });
+    out.unshift({
       id: 'teachforward_sys',
       name: 'TeachForward',
-      username: 'Rasmiy tizim',
+      username: '@teachforward',
       last: sysLast ? (sysLast.title || String(sysLast.body || '').slice(0, 90)) : 'Tizim xabarlari va so‘rovlar shu yerda.',
       created_at: sysLast?.created_at || '',
       is_system: true,
@@ -803,6 +988,31 @@ async function handleApi(request, env) {
         try { actions = JSON.parse(m.actions_json || '[]'); } catch {}
         return { id: m.id, sender_id: 0, role: m.role, kind: m.kind, title: m.title, body: m.body, actions, action_status: m.action_status || '', created_at: m.created_at, is_system: true };
       }));
+    }
+    if (String(input.peer) === 'news_channel') {
+      const roles = ['all', 'student'];
+      if (user.mentor_status === 'approved') roles.push('mentor');
+      if (admin) roles.push('admin');
+      const ph = roles.map(() => '?').join(',');
+      const { results } = await env.DB.prepare(`SELECT * FROM broadcasts WHERE target_role IN (${ph}) ORDER BY id DESC LIMIT 60`).bind(...roles).all();
+      const list = (results || []).reverse();
+      if (list.length) {
+        const topId = Number(list[list.length - 1].id || 0);
+        await env.DB.prepare(
+          'INSERT INTO broadcast_reads (user_id, last_read_id, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET last_read_id = MAX(last_read_id, excluded.last_read_id), updated_at = excluded.updated_at'
+        ).bind(user.id, topId, nowIso()).run();
+      }
+      return ok(list.map(b => ({ id: b.id, sender_id: 0, title: b.title, body: b.body, link_url: b.link_url, link_label: b.link_label, target_role: b.target_role, created_at: b.created_at, is_channel: true })));
+    }
+    if (String(input.peer) === 'wallet_sys') {
+      return ok([{
+        id: 'wallet_intro',
+        sender_id: 0,
+        title: 'Hamyon ✓ (@wallet) — Credits tizimi',
+        body: 'Tez orada v4.4 da shu yerda Credits to‘ldirish (1 Credit = 100 so‘m, min 20 Credits), aniq chek yuborish va mentor daromadini (80% / 20%) yechib olish ishga tushadi.',
+        created_at: nowIso(),
+        is_wallet: true
+      }]);
     }
     if (String(input.peer) === 'uzfps_ai') {
       const { results } = await env.DB.prepare('SELECT * FROM ai_messages WHERE user_id = ? ORDER BY id DESC LIMIT 80').bind(user.id).all();
@@ -965,6 +1175,49 @@ async function handleApi(request, env) {
         ? await env.DB.prepare('SELECT * FROM users WHERE name LIKE ? OR email LIKE ? OR username LIKE ? LIMIT 50').bind(`%${q}%`, `%${q}%`, `%${q}%`).all()
         : await env.DB.prepare('SELECT * FROM users ORDER BY id DESC LIMIT 50').all();
       return ok((results || []).map(u => safeUser(u, env, false)));
+    }
+    if (action === 'admin.broadcast.send') {
+      const title = str(input.title, 140);
+      const body = str(input.body, 3000);
+      const allowedRoles = new Set(['all', 'student', 'mentor', 'admin']);
+      const targetRole = allowedRoles.has(String(input.target_role || 'all')) ? String(input.target_role || 'all') : 'all';
+      const linkUrl = str(input.link_url, 300);
+      const linkLabel = str(input.link_label, 60);
+      if (!body) return fail('Xabar matnini kiriting.');
+      if (linkUrl && !/^(\/|https?:\/\/)/i.test(linkUrl)) return fail('Havola noto‘g‘ri.');
+      await env.DB.prepare(
+        'INSERT INTO broadcasts (author_id, target_role, title, body, link_url, link_label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).bind(user.id, targetRole, title, body, linkUrl, linkLabel, nowIso()).run();
+      return ok({ message: 'E’lon Rasmiy kanalga yuborildi!' });
+    }
+    if (action === 'admin.broadcast.delete') {
+      await env.DB.prepare('DELETE FROM broadcasts WHERE id = ?').bind(int(input.id)).run();
+      return ok({ message: 'E’lon o‘chirildi.' });
+    }
+    if (action === 'admin.media.save') {
+      const title = str(input.title, 160);
+      const description = str(input.description, 2000);
+      const kind = ['video', 'audio', 'podcast', 'document'].includes(String(input.kind)) ? String(input.kind) : 'video';
+      const sourceType = ['r2', 'youtube', 'external'].includes(String(input.source_type)) ? String(input.source_type) : 'youtube';
+      const r2Key = str(input.r2_key, 260);
+      const externalUrl = str(input.external_url, 400);
+      if (!title) return fail('Media sarlavhasini kiriting.');
+      if (sourceType === 'r2' && !r2Key.startsWith('media/')) return fail('Fayl kaliti noto‘g‘ri.');
+      if (sourceType === 'youtube' && !toYouTubeEmbed(externalUrl)) return fail('To‘g‘ri YouTube havolasini kiriting.');
+      if (sourceType === 'external' && !/^https?:\/\//i.test(externalUrl)) return fail('To‘g‘ri https:// havola kiriting.');
+      await env.DB.prepare(
+        'INSERT INTO media_items (uploaded_by, title, description, kind, source_type, r2_key, external_url, file_name, mime_type, file_size, category, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).bind(user.id, title, description, kind, sourceType, sourceType === 'r2' ? r2Key : '', sourceType !== 'r2' ? externalUrl : '', str(input.file_name, 180), str(input.mime_type, 100), int(input.file_size), str(input.category, 60), nowIso()).run();
+      return ok({ message: 'Media @media nomidan joylandi!' });
+    }
+    if (action === 'admin.media.delete') {
+      const item = await env.DB.prepare('SELECT id, r2_key FROM media_items WHERE id = ?').bind(int(input.id)).first();
+      if (!item) return fail('Media topilmadi.');
+      if (item.r2_key) {
+        try { await env.FILES.delete(item.r2_key); } catch {}
+      }
+      await env.DB.prepare('DELETE FROM media_items WHERE id = ?').bind(item.id).run();
+      return ok({ message: 'Media o‘chirildi.' });
     }
     if (action === 'admin.ban') {
       await env.DB.prepare('UPDATE users SET is_banned = ? WHERE id = ?').bind(input.banned ? 1 : 0, int(input.id)).run();

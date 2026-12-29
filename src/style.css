@@ -287,3 +287,16 @@ html,body,#root{min-height:100%;margin:0}body{background:var(--tf-bg);color:var(
   .tf-chat-compose textarea{background:#0f1829;border-color:#2b3c58;color:#e6edf8}
   .tf-chat-back{background:#1e2f4b;color:#d6e2f5}
 }
+
+/* v4.3: Official Accounts (Rasmiy kanal, Hamyon), Media */
+.chat-av.chan { background: linear-gradient(135deg, #6366f1, #4f46e5); color: #fff; }
+.chat-av.wallet { background: linear-gradient(135deg, #10b981, #059669); color: #fff; }
+.media-card { display: flex; flex-direction: column; gap: 10px; }
+.media-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.media-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.22); }
+.media-frame { position: relative; width: 100%; padding-top: 56.25%; border-radius: 12px; overflow: hidden; background: #0f172a; }
+.media-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.media-video { width: 100%; border-radius: 12px; background: #000; max-height: 360px; }
+.media-audio { width: 100%; }
+.link-inline { background: none; border: 0; padding: 0; color: #2563eb; cursor: pointer; font: inherit; display: inline-flex; align-items: center; gap: 3px; }
+.link-inline:hover { text-decoration: underline; }
