@@ -101,19 +101,20 @@ function TelegramWidget({ botUsername, onAuth, linkMode = false }) {
 
 function LoginModal({ botUsername, onClose, onTelegramSuccess, returnTo }) {
   return (
-    <div className="chat-action-overlay" onClick={onClose}>
-      <div className="card" style={{ maxWidth: 400, width: '92%' }} onClick={e => e.stopPropagation()}>
-        <h3><I icon={faRightToBracket} /> TeachForward.online ga kirish</h3>
-        <p className="muted">Google yoki Telegram akkauntingiz orqali bir bosishda kiring.</p>
-        <div className="actions" style={{ flexDirection: 'column', gap: 12, marginTop: 16 }}>
-          <a className="btn" style={{ justifyContent: 'center', textDecoration: 'none' }} href={`/api/auth/google?return_to=${encodeURIComponent(returnTo || '/')}`}>
-            Google orqali kirish
-          </a>
-          <div style={{ display: 'flex', justifyContent: 'center' }}>
-            <TelegramWidget botUsername={botUsername} onAuth={onTelegramSuccess} />
-          </div>
-          <Btn soft onClick={onClose}>Bekor qilish</Btn>
+    <div className="login-modal-backdrop" onClick={onClose}>
+      <div className="login-modal-card" onClick={e => e.stopPropagation()}>
+        <div className="login-modal-logo">TF</div>
+        <h3>TeachForward.online</h3>
+        <p className="muted">Google yoki Telegram akkauntingiz orqali bir bosishda tizimga kiring.</p>
+        <a className="btn google-btn" style={{ textDecoration: 'none', marginTop: 0 }} href={`/api/auth/google?return_to=${encodeURIComponent(returnTo || '/')}`}>
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.57-5.15 3.57-8.83z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.13 0-5.78-2.11-6.73-4.96H1.27v3.11A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.27 14.29a7.2 7.2 0 0 1 0-4.58V6.6H1.27a12 12 0 0 0 0 10.8l4-3.11z"/><path fill="#EA4335" d="M12 4.77c1.76 0 3.34.6 4.58 1.8l3.43-3.43C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.6l4 3.11C6.22 6.88 8.87 4.77 12 4.77z"/></svg>
+          <span>Google orqali kirish</span>
+        </a>
+        <div className="login-divider">yoki</div>
+        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
+          <TelegramWidget botUsername={botUsername} onAuth={onTelegramSuccess} />
         </div>
+        <Btn soft onClick={onClose}>Bekor qilish</Btn>
       </div>
     </div>
   );
@@ -144,14 +145,21 @@ function HomePage({ cx }) {
   const u = cx.user;
   return (
     <>
-      <Card title={u ? `Xush kelibsiz, ${u.first_name || u.name}!` : 'TeachForward.online — Bilim ulash, birga rivojlan'} icon={faHouse}>
-        <p className="muted">Mentorlar, o‘quv materiallari, chatlar va <b>UzFPS AI</b> yordamchisi endi bitta web platformada.</p>
-        <div className="actions">
-          <Btn icon={faStore} onClick={() => cx.go('market')}>Market</Btn>
-          <Btn soft icon={faGraduationCap} onClick={() => cx.go('mentors')}>Mentorlar</Btn>
-          {u ? <Btn soft icon={faRobot} onClick={() => cx.go('chats', { peer: 'uzfps_ai' })}>UzFPS AI</Btn> : <Btn soft icon={faRightToBracket} onClick={cx.openLogin}>Kirish</Btn>}
+      <section className="tf-hero">
+        <div className="tf-hero-copy">
+          <span className="tf-hero-kicker">TeachForward.online</span>
+          <h1>{u ? `Xush kelibsiz, ${u.first_name || u.name}!` : 'Bilim ulash, birga rivojlan'}</h1>
+          <p>O‘quvchilar va mentorlar uchun zamonaviy ta’lim maydoni, saralangan materiallar marketi va <b>UzFPS AI</b> yordamchisi — hammasi bitta joyda.</p>
+          <div className="tf-hero-actions">
+            <Btn icon={faStore} onClick={() => cx.go('market')}>Marketni ko‘rish</Btn>
+            <button type="button" className="btn ghost" onClick={() => cx.go('mentors')}><I icon={faGraduationCap} /> Mentorlar</button>
+            {u
+              ? <button type="button" className="btn ghost" onClick={() => cx.go('chats', { peer: 'uzfps_ai' })}><I icon={faRobot} /> UzFPS AI</button>
+              : <button type="button" className="btn ghost" onClick={cx.openLogin}><I icon={faRightToBracket} /> Kirish</button>}
+          </div>
         </div>
-      </Card>
+        <div className="tf-hero-badge" aria-hidden="true"><I icon={faGraduationCap} /></div>
+      </section>
       {cx.home?.stats && (
         <div className="stats s4">
           <div><b>{cx.home.stats.materials}</b><small>Materiallar</small></div>
@@ -162,11 +170,15 @@ function HomePage({ cx }) {
       )}
       {pub?.latestMaterials?.length > 0 && (
         <Card title="Yangi materiallar" icon={faStore}>
-          <div className="list">
+          <div className="tf-grid">
             {pub.latestMaterials.map(m => (
-              <article key={m.id} className="item" onClick={() => cx.go('material', { id: m.id })}>
-                <b>{m.title}</b><p>{m.description}</p>
-                <small><I icon={faEye} /> {m.views} · {m.price > 0 ? `${m.price} ⭐` : 'Bepul'}</small>
+              <article key={m.id} className="tf-card-item" onClick={() => cx.go('material', { id: m.id })}>
+                <b>{m.title}</b>
+                <p>{m.description || 'Tavsif kiritilmagan.'}</p>
+                <div className="tf-card-meta">
+                  <span><I icon={faEye} /> {m.views}</span>
+                  <span className={`tf-price-pill ${m.price > 0 ? 'paid' : ''}`}>{m.price > 0 ? `${m.price} ⭐` : 'Bepul'}</span>
+                </div>
               </article>
             ))}
           </div>
@@ -202,11 +214,15 @@ function MarketPage({ cx }) {
           <button className="btn" onClick={() => load()}><I icon={faMagnifyingGlass} /></button>
         </div>
         <Chips options={[['all', 'Barchasi'], ['free', 'Bepul'], ['paid', 'Pullik']]} value={pr} onChange={setPr} />
-        <div className="list">
+        <div className="tf-grid">
           {(data?.items || []).map(m => (
-            <article key={m.id} className="item" onClick={() => cx.go('material', { id: m.id })}>
-              <b>{m.title}</b><p>{m.description}</p>
-              <small><I icon={faEye} /> {m.views} · {m.subject || m.category} · {m.price > 0 ? `${m.price} ⭐` : 'Bepul'}</small>
+            <article key={m.id} className="tf-card-item" onClick={() => cx.go('material', { id: m.id })}>
+              <b>{m.title}</b>
+              <p>{m.description || 'Tavsif kiritilmagan.'}</p>
+              <div className="tf-card-meta">
+                <span><I icon={faEye} /> {m.views}{m.subject || m.category ? ` · ${m.subject || m.category}` : ''}</span>
+                <span className={`tf-price-pill ${m.price > 0 ? 'paid' : ''}`}>{m.price > 0 ? `${m.price} ⭐` : 'Bepul'}</span>
+              </div>
             </article>
           ))}
         </div>
@@ -268,20 +284,59 @@ function MaterialView({ cx, id }) {
   );
 }
 
+function VerifiedBadge() {
+  return (
+    <span className="tf-verified" title="Tasdiqlangan rasmiy akkaunt" aria-label="Tasdiqlangan">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M12 2l2.6 2.1 3.3-.2 1.2 3.1 2.9 1.6-.9 3.2.9 3.2-2.9 1.6-1.2 3.1-3.3-.2L12 22l-2.6-2.1-3.3.2-1.2-3.1-2.9-1.6.9-3.2-.9-3.2 2.9-1.6 1.2-3.1 3.3.2L12 2z" fill="#229ed9"/>
+        <path d="M8.7 12.2l2.2 2.2 4.6-4.7" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
+      </svg>
+    </span>
+  );
+}
+
+function fmtChatTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function fmtChatDay(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const today = new Date();
+  const yest = new Date(Date.now() - 86400e3);
+  if (d.toDateString() === today.toDateString()) return 'Bugun';
+  if (d.toDateString() === yest.toDateString()) return 'Kecha';
+  return d.toLocaleDateString('uz-UZ', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
 function ChatsPage({ cx, peerParam }) {
   const [list, setList] = useState([]);
   const [peer, setPeer] = useState(peerParam || '');
   const [msgs, setMsgs] = useState([]);
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
+  const [busyMsg, setBusyMsg] = useState(null);
   const [animateId, setAnimateId] = useState(null);
   const [typedText, setTypedText] = useState('');
-  const isAI = String(peer) === 'uzfps_ai';
+  const endRef = useRef(null);
+
+  const peerStr = String(peer || '');
+  const isAI = peerStr === 'uzfps_ai';
+  const isSys = peerStr === 'teachforward_sys';
+  const activePeer = list.find(x => String(x.id) === peerStr);
 
   const loadList = () => cx.call('chat.list').then(r => r && setList(r));
-  const loadMsgs = p => p && cx.call('chat.messages', { peer: p }).then(r => r && setMsgs(r));
+  const loadMsgs = p => p && cx.call('chat.messages', { peer: p }).then(r => { if (r) { setMsgs(r); if (String(p) === 'teachforward_sys') loadList(); } });
+
   useEffect(() => { loadList(); }, []);
-  useEffect(() => { loadMsgs(peer); }, [peer]);
+  useEffect(() => { if (peerParam) setPeer(peerParam); }, [peerParam]);
+  useEffect(() => { if (peer) loadMsgs(peer); else setMsgs([]); }, [peer]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [msgs.length, typedText, sending]);
+
   useEffect(() => {
     if (!animateId) return;
     const msg = msgs.find(m => m.id === animateId);
@@ -300,7 +355,7 @@ function ChatsPage({ cx, peerParam }) {
   }, [animateId]);
 
   const send = async () => {
-    if (!body.trim() || sending) return;
+    if (!body.trim() || sending || isSys) return;
     setSending(true);
     try {
       const r = await cx.call('chat.send', { peer, body: body.trim() });
@@ -318,43 +373,129 @@ function ChatsPage({ cx, peerParam }) {
     } finally { setSending(false); }
   };
 
-  if (!peer) {
-    return (
-      <Card title="Chats" icon={faComments}>
-        <div className="list">
-          {list.map(u => (
-            <article key={u.id} className={`item ${u.is_ai ? 'ai-chat-list-item' : ''}`} onClick={() => setPeer(u.is_ai ? 'uzfps_ai' : u.id)}>
-              <b>{u.is_ai ? '✦ ' : ''}{u.name}</b>
-              <p>{u.last}</p>
-            </article>
-          ))}
-        </div>
-      </Card>
-    );
-  }
+  const handleSysAction = async (msg, act) => {
+    if (act.type === 'navigate') {
+      cx.go(act.tab, act.id ? { id: act.id } : act.peer ? { peer: act.peer } : {});
+      return;
+    }
+    if (act.type === 'decision') {
+      setBusyMsg(msg.id);
+      try {
+        const r = await cx.call('system.action', {
+          message_id: msg.id,
+          target_type: act.target_type,
+          target_id: act.target_id,
+          approve: act.approve
+        });
+        if (r) {
+          cx.say(r.message);
+          setMsgs(prev => prev.map(x => x.id === msg.id ? { ...x, action_status: r.action_status } : x));
+        }
+      } finally { setBusyMsg(null); }
+    }
+  };
+
+  const renderAvatar = u => {
+    if (u.is_system) return <span className="chat-av sys">TF</span>;
+    if (u.is_ai) return <span className="chat-av ai">AI</span>;
+    if (u.avatar_url) return <img className="chat-av" src={u.avatar_url} alt="" />;
+    return <span className="chat-av">{(u.name || 'U')[0]}</span>;
+  };
+
   return (
-    <section className={`tg-chat-page ${isAI ? 'uzfps-ai-chat' : ''}`}>
-      <header className="tg-chat-head">
-        <button className="back" onClick={() => setPeer('')}>← Ortga</button>
-        <b>{isAI ? '✦ UzFPS AI' : (list.find(x => String(x.id) === String(peer))?.name || 'Suhbat')}</b>
-      </header>
-      <div className="tg-chat-log">
-        {msgs.map(m => {
-          const mine = Number(m.sender_id) === Number(cx.user?.id);
-          const aiReply = isAI && m.role === 'assistant';
-          const text = aiReply && animateId === m.id ? typedText : m.body;
-          return (
-            <div key={m.id} className={`tg-msg ${mine ? 'mine' : ''} ${aiReply ? 'ai-response' : ''}`}>
-              {m.image_url && <img className="chat-image" src={m.image_url} alt="" loading="lazy" />}
-              <div className="chat-message-body">{aiReply ? <AIFormattedText value={text} /> : text}</div>
+    <section className={`tf-chat-shell ${peer ? 'has-active' : ''}`}>
+      <aside className="tf-chat-sidebar">
+        <div className="tf-chat-sidebar-head"><b>Suhbatlar</b><small>{list.length} ta chat</small></div>
+        <div className="tf-chat-list">
+          {list.map(u => {
+            const active = String(u.id) === peerStr;
+            return (
+              <button key={u.id} type="button" className={`tf-chat-row ${active ? 'active' : ''} ${u.is_system ? 'is-sys' : ''} ${u.is_ai ? 'is-ai' : ''}`} onClick={() => setPeer(u.is_system ? 'teachforward_sys' : u.is_ai ? 'uzfps_ai' : u.id)}>
+                {renderAvatar(u)}
+                <span className="tf-chat-row-body">
+                  <span className="tf-chat-row-top">
+                    <b className="tf-chat-name">{u.name}{u.verified && <VerifiedBadge />}</b>
+                    <small className="tf-chat-time">{fmtChatTime(u.created_at)}</small>
+                  </span>
+                  <span className="tf-chat-row-bottom">
+                    <span className="tf-chat-preview">{u.last}</span>
+                    {Number(u.unread) > 0 && <span className="tf-unread">{u.unread}</span>}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </aside>
+
+      <div className="tf-chat-main">
+        {!peer ? (
+          <div className="tf-chat-empty">
+            <div className="chat-av sys" style={{ width: 56, height: 56, fontSize: 20 }}>TF</div>
+            <h3>Suhbatni tanlang</h3>
+            <p className="muted">Rasmiy bildirishnomalar uchun <b>TeachForward</b>, savollar uchun <b>UzFPS AI</b> ni oching.</p>
+          </div>
+        ) : (
+          <>
+            <header className="tf-chat-head">
+              <button type="button" className="tf-chat-back" onClick={() => setPeer('')}>←</button>
+              {activePeer ? renderAvatar(activePeer) : <span className="chat-av sys">{isSys ? 'TF' : isAI ? 'AI' : 'S'}</span>}
+              <div className="tf-chat-head-meta">
+                <b className="tf-chat-name">{isSys ? 'TeachForward' : isAI ? 'UzFPS AI' : (activePeer?.name || 'Suhbat')}{(isSys || activePeer?.verified) && <VerifiedBadge />}</b>
+                <small>{isSys ? 'Rasmiy tizim bildirishnomalari' : isAI ? 'AI ta’lim yordamchisi' : 'Shaxsiy suhbat'}</small>
+              </div>
+            </header>
+
+            <div className="tf-chat-messages">
+              {msgs.length === 0 && <div className="tf-chat-empty-small muted">Hozircha xabarlar yo‘q.</div>}
+              {msgs.map((m, i) => {
+                const prevDay = i > 0 ? fmtChatDay(msgs[i - 1].created_at) : '';
+                const curDay = fmtChatDay(m.created_at);
+                const mine = !isSys && Number(m.sender_id) === Number(cx.user?.id);
+                const aiReply = isAI && m.role === 'assistant';
+                const text = aiReply && animateId === m.id ? typedText : m.body;
+                return (
+                  <React.Fragment key={m.id}>
+                    {curDay && curDay !== prevDay && <div className="tf-date-pill"><span>{curDay}</span></div>}
+                    <div className={`tf-bubble ${mine ? 'mine' : ''} ${isSys ? 'sys-card' : ''} ${aiReply ? 'ai-card' : ''}`}>
+                      {isSys && m.title && <div className="tf-sys-title">{m.title}</div>}
+                      {m.image_url && <img className="chat-image" src={m.image_url} alt="" loading="lazy" />}
+                      <div className="tf-bubble-body">{aiReply ? <AIFormattedText value={text} /> : <span className="prewrap">{text}</span>}</div>
+                      {isSys && m.action_status && <div className="tf-sys-status">{m.action_status}</div>}
+                      {isSys && !m.action_status && Array.isArray(m.actions) && m.actions.length > 0 && (
+                        <div className="tf-sys-actions">
+                          {m.actions.map((act, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              disabled={busyMsg === m.id}
+                              className={`tf-sys-btn ${act.style === 'primary' ? 'primary' : act.style === 'danger' ? 'danger' : ''}`}
+                              onClick={() => handleSysAction(m, act)}
+                            >
+                              {act.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <small className="tf-bubble-time">{fmtChatTime(m.created_at)}</small>
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+              {sending && isAI && <div className="ai-typing-bubble"><span>UzFPS AI javob tayyorlamoqda</span><i /><i /><i /></div>}
+              <div ref={endRef} />
             </div>
-          );
-        })}
-        {sending && isAI && <div className="ai-typing-bubble"><span>UzFPS AI javob tayyorlamoqda</span><i /><i /><i /></div>}
-      </div>
-      <div className="tg-chat-compose">
-        <textarea rows="2" placeholder={isAI ? 'UzFPS AI’ga savol yozing…' : 'Xabar…'} value={body} onChange={e => setBody(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
-        <button disabled={sending || !body.trim()} onClick={send}>{sending ? '…' : '➤'}</button>
+
+            {isSys ? (
+              <div className="tf-sys-footer"><VerifiedBadge /> Bu rasmiy bildirishnomalar kanali — javob yozish talab etilmaydi.</div>
+            ) : (
+              <div className="tf-chat-compose">
+                <textarea rows="1" placeholder={isAI ? 'UzFPS AI’ga savol yozing…' : 'Xabar yozing…'} value={body} onChange={e => setBody(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
+                <button type="button" disabled={sending || !body.trim()} onClick={send}>{sending ? '…' : <I icon={faPaperPlane} />}</button>
+              </div>
+            )}
+          </>
+        )}
       </div>
     </section>
   );
@@ -579,6 +720,13 @@ function App() {
           {toast && <div className="toast"><I icon={faCheck} /> {toast}</div>}
           {page}
         </main>
+        <nav className="mobile-nav">
+          {[['home', faHouse, 'Bosh sahifa'], ['mentors', faGraduationCap, 'Mentorlar'], ['market', faStore, 'Market'], ['chats', faComments, 'Chats'], ['profile', faUser, 'Profil']].map(([id, icon, label]) => (
+            <button key={id} type="button" className={route.tab === id ? 'active' : ''} onClick={() => go(id)}>
+              <I icon={icon} /><small>{label}</small>
+            </button>
+          ))}
+        </nav>
       </div>
       {loginOpen && (
         <LoginModal

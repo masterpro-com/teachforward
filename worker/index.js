@@ -151,6 +151,78 @@ async function recomputeMentor(env, mentorId) {
   await env.DB.prepare('UPDATE users SET mentor_rating = ?, mentor_votes = ? WHERE id = ?').bind(avg, cnt, mentorId).run();
 }
 
+
+// ---------- Verified TeachForward System Chat helpers ----------
+async function pushSystemMessage(env, { userId, role = 'user', kind = 'info', title = '', body = '', actions = [] }) {
+  try {
+    await env.DB.prepare(
+      'INSERT INTO system_messages (user_id, role, kind, title, body, actions_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).bind(Number(userId), String(role), String(kind), String(title || '').slice(0, 140), String(body || '').slice(0, 2000), JSON.stringify(actions || []), nowIso()).run();
+  } catch {}
+}
+
+async function getAdminUsers(env) {
+  const owners = [];
+  if (env.OWNER_TG_ID) owners.push(env.DB.prepare('SELECT id, tg_id, notify_bot FROM users WHERE tg_id = ?').bind(Number(env.OWNER_TG_ID)).first());
+  if (env.OWNER_EMAIL) owners.push(env.DB.prepare('SELECT id, tg_id, notify_bot FROM users WHERE LOWER(email) = LOWER(?)').bind(String(env.OWNER_EMAIL)).first());
+  const extras = await env.DB.prepare('SELECT u.id, u.tg_id, u.notify_bot FROM extra_admins e JOIN users u ON u.id = e.user_id').all();
+  const seen = new Map();
+  for (const r of [...(await Promise.all(owners)), ...(extras.results || [])]) {
+    if (r?.id && !seen.has(r.id)) seen.set(r.id, r);
+  }
+  return [...seen.values()];
+}
+
+async function notifyAdminsSystem(env, { kind, title, body, actions = [], tgText = '' }) {
+  const admins = await getAdminUsers(env);
+  for (const a of admins) {
+    await pushSystemMessage(env, { userId: a.id, role: 'admin', kind, title, body, actions });
+    if (tgText && a.tg_id && a.notify_bot !== 0) {
+      await tgSend(env, a.tg_id, tgText, {
+        inline_keyboard: [[{ text: '✅ TeachForward chatida ko‘rish', url: `${env.APP_URL}/chats/teachforward_sys` }]]
+      });
+    }
+  }
+}
+
+async function applyDecision(env, type, targetId, approve) {
+  const status = approve ? 'approved' : 'rejected';
+  if (type === 'mentor') {
+    const u = await env.DB.prepare('SELECT id, tg_id, notify_bot, first_name, name FROM users WHERE id = ?').bind(targetId).first();
+    if (!u) return { ok: false, message: 'Foydalanuvchi topilmadi.' };
+    await env.DB.prepare('UPDATE users SET mentor_status = ? WHERE id = ?').bind(status, targetId).run();
+    await pushSystemMessage(env, {
+      userId: u.id,
+      role: 'mentor',
+      kind: 'mentor_decision',
+      title: approve ? 'Mentor arizangiz tasdiqlandi!' : 'Mentor arizangiz rad etildi',
+      body: approve
+        ? 'Tabriklaymiz! Endi pullik materiallar joylash, o‘quvchilar so‘rovlarini qabul qilish va sertifikat qo‘shish huquqiga egasiz.'
+        : 'Arizangiz hozircha rad etildi. Profil va fanlaringizni to‘ldirib qayta yuborishingiz mumkin.',
+      actions: [{ label: approve ? 'Marketni ochish' : 'Profilni tahrirlash', type: 'navigate', tab: approve ? 'market' : 'profile' }]
+    });
+    if (u.tg_id && u.notify_bot !== 0) {
+      await tgSend(env, u.tg_id, approve ? '🎉 Mentor arizangiz tasdiqlandi!' : 'Mentor arizangiz rad etildi.');
+    }
+    return { ok: true, message: approve ? 'Mentor tasdiqlandi.' : 'Mentor rad etildi.' };
+  }
+  if (type === 'mat') {
+    const m = await env.DB.prepare('SELECT id, owner_id, title FROM materials WHERE id = ?').bind(targetId).first();
+    if (!m) return { ok: false, message: 'Material topilmadi.' };
+    await env.DB.prepare('UPDATE materials SET status = ? WHERE id = ?').bind(status, targetId).run();
+    await pushSystemMessage(env, {
+      userId: m.owner_id,
+      role: 'mentor',
+      kind: 'material_decision',
+      title: approve ? 'Materialingiz tasdiqlandi' : 'Materialingiz rad etildi',
+      body: `“${m.title}” materiali ${approve ? 'moderatsiyadan o‘tdi va Market’da ko‘rinadi.' : 'hozircha rad etildi. Tahrirlab qayta yuborishingiz mumkin.'}`,
+      actions: [{ label: 'Materialni ochish', type: 'navigate', tab: 'material', id: m.id }]
+    });
+    return { ok: true, message: approve ? 'Material tasdiqlandi.' : 'Material rad etildi.' };
+  }
+  return { ok: false, message: 'Noma’lum tur.' };
+}
+
 // ---------- OAuth routes ----------
 async function handleAuthRoutes(request, env, url) {
   const path = url.pathname;
@@ -434,6 +506,14 @@ async function handleApi(request, env) {
     if (onboard) {
       await env.DB.prepare('UPDATE users SET name=?, first_name=?, last_name=?, grade=?, onboarded=1 WHERE id=?')
         .bind(name, first, last, grade, user.id).run();
+      await pushSystemMessage(env, {
+        userId: user.id,
+        role: 'student',
+        kind: 'welcome',
+        title: 'TeachForward.online ga xush kelibsiz!',
+        body: 'Bu rasmiy TeachForward xabarnoma chati. Arizalar, tasdiqlashlar, eslatmalar va muhim yangiliklar shu yerga keladi.',
+        actions: [{ label: 'Marketni ko‘rish', type: 'navigate', tab: 'market' }, { label: 'UzFPS AI', type: 'navigate', tab: 'chats', peer: 'uzfps_ai' }]
+      });
     } else {
       await env.DB.prepare(
         'UPDATE users SET name=?, first_name=?, last_name=?, grade=?, bio=?, topics=?, availability=?, experience=?, show_last_name=? WHERE id=?'
@@ -513,8 +593,22 @@ async function handleApi(request, env) {
     if (user.mentor_status === 'approved') return fail('Siz allaqachon tasdiqlangan mentorsiz.');
     await env.DB.prepare('UPDATE users SET mentor_status = ?, topics = ?, availability = ?, experience = ? WHERE id = ?')
       .bind('pending', topics, str(input.availability, 300), str(input.experience, 1000), user.id).run();
-    await tgSend(env, env.OWNER_TG_ID, `🧑‍🏫 <b>Yangi mentor arizasi</b>\n${esc(displayName(user))}\nFanlar: ${esc(topics)}`, {
-      inline_keyboard: [[{ text: '🛡 Admin panelda ko‘rish', url: `${env.APP_URL}/admin` }]]
+    await notifyAdminsSystem(env, {
+      kind: 'mentor_request',
+      title: 'Yangi mentor arizasi',
+      body: `${displayName(user)} mentorlikka ariza yubordi.\nFanlar: ${topics}${input.experience ? `\nTajriba: ${str(input.experience, 300)}` : ''}`,
+      actions: [
+        { label: '✓ Tasdiqlash', type: 'decision', target_type: 'mentor', target_id: user.id, approve: true, style: 'primary' },
+        { label: '✕ Rad etish', type: 'decision', target_type: 'mentor', target_id: user.id, approve: false, style: 'danger' }
+      ],
+      tgText: `🧑‍🏫 <b>Yangi mentor arizasi</b>\n${esc(displayName(user))}\nFanlar: ${esc(topics)}`
+    });
+    await pushSystemMessage(env, {
+      userId: user.id,
+      role: 'student',
+      kind: 'mentor_pending',
+      title: 'Mentor arizangiz yuborildi',
+      body: 'Administrator arizangizni ko‘rib chiqishi bilan shu chatda javob olasiz.'
     });
     return ok({ message: 'Mentor arizangiz yuborildi.' });
   }
@@ -579,8 +673,24 @@ async function handleApi(request, env) {
       ).bind(materialId, f.r2_key, str(f.file_name, 180), str(f.mime_type, 100), int(f.file_size), str(f.kind || 'document', 30), i + 1, nowIso()).run();
     }
     if (needsNotify) {
-      await tgSend(env, env.OWNER_TG_ID, `📚 <b>Material moderatsiyasi</b>\n<b>${esc(title)}</b>\nNarx: ${price > 0 ? price + ' ⭐' : 'Bepul'}`, {
-        inline_keyboard: [[{ text: '🛡 Tekshirish', url: `${env.APP_URL}/admin` }]]
+      await notifyAdminsSystem(env, {
+        kind: 'material_pending',
+        title: 'Yangi material moderatsiyasi',
+        body: `“${title}”\nMuallif: ${displayName(user)}\nNarx: ${price > 0 ? price + ' ⭐' : 'Bepul'}${description ? `\n\n${description.slice(0, 300)}` : ''}`,
+        actions: [
+          { label: '✓ Tasdiqlash', type: 'decision', target_type: 'mat', target_id: materialId, approve: true, style: 'primary' },
+          { label: '✕ Rad etish', type: 'decision', target_type: 'mat', target_id: materialId, approve: false, style: 'danger' },
+          { label: 'Ochish', type: 'navigate', tab: 'material', id: materialId }
+        ],
+        tgText: `📚 <b>Material moderatsiyasi</b>\n<b>${esc(title)}</b>\nNarx: ${price > 0 ? price + ' ⭐' : 'Bepul'}`
+      });
+      await pushSystemMessage(env, {
+        userId: user.id,
+        role: 'mentor',
+        kind: 'material_pending',
+        title: 'Material moderatsiyaga yuborildi',
+        body: `“${title}” tekshiruvga yuborildi. Tasdiqlangach Market’da ko‘rinadi.`,
+        actions: [{ label: 'Materialni ochish', type: 'navigate', tab: 'material', id: materialId }]
       });
     }
     return ok({ id: materialId, message: needsNotify ? 'Moderatsiyaga yuborildi.' : 'Saqlandi.' });
@@ -642,7 +752,11 @@ async function handleApi(request, env) {
         created_at: last.created_at
       });
     }
-    const aiLast = await env.DB.prepare('SELECT body, created_at FROM ai_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1').bind(uid).first();
+    const [aiLast, sysLast, sysUnread] = await Promise.all([
+      env.DB.prepare('SELECT body, created_at FROM ai_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1').bind(uid).first(),
+      env.DB.prepare('SELECT title, body, created_at FROM system_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1').bind(uid).first(),
+      env.DB.prepare("SELECT COUNT(*) as c FROM system_messages WHERE user_id = ? AND (read_at IS NULL OR read_at = '')").bind(uid).first()
+    ]);
     out.unshift({
       id: 'uzfps_ai',
       name: 'UzFPS AI',
@@ -651,10 +765,45 @@ async function handleApi(request, env) {
       created_at: aiLast?.created_at || '',
       is_ai: true
     });
+    out.unshift({
+      id: 'teachforward_sys',
+      name: 'TeachForward',
+      username: 'Rasmiy tizim',
+      last: sysLast ? (sysLast.title || String(sysLast.body || '').slice(0, 90)) : 'Tizim xabarlari va so‘rovlar shu yerda.',
+      created_at: sysLast?.created_at || '',
+      is_system: true,
+      verified: true,
+      unread: Number(sysUnread?.c || 0)
+    });
     return ok(out);
   }
 
+  if (action === 'system.action') {
+    const msgId = int(input.message_id);
+    const targetType = str(input.target_type, 20);
+    const targetId = int(input.target_id);
+    const approve = !!input.approve;
+    if (!admin) return fail('Bu amal faqat adminlar uchun.', 'FORBIDDEN', 403);
+    const msg = await env.DB.prepare('SELECT * FROM system_messages WHERE id = ? AND user_id = ?').bind(msgId, user.id).first();
+    if (!msg) return fail('Xabar topilmadi.');
+    if (msg.action_status) return fail('Bu so‘rov allaqachon ko‘rib chiqilgan.');
+    const result = await applyDecision(env, targetType, targetId, approve);
+    if (!result.ok) return fail(result.message);
+    const statusText = approve ? '✅ Tasdiqlandi' : '❌ Rad etildi';
+    await env.DB.prepare('UPDATE system_messages SET action_status = ? WHERE id = ?').bind(statusText, msgId).run();
+    return ok({ message: result.message, action_status: statusText });
+  }
+
   if (action === 'chat.messages') {
+    if (String(input.peer) === 'teachforward_sys') {
+      const { results } = await env.DB.prepare('SELECT * FROM system_messages WHERE user_id = ? ORDER BY id DESC LIMIT 80').bind(user.id).all();
+      await env.DB.prepare("UPDATE system_messages SET read_at = ? WHERE user_id = ? AND (read_at IS NULL OR read_at = '')").bind(nowIso(), user.id).run();
+      return ok((results || []).reverse().map(m => {
+        let actions = [];
+        try { actions = JSON.parse(m.actions_json || '[]'); } catch {}
+        return { id: m.id, sender_id: 0, role: m.role, kind: m.kind, title: m.title, body: m.body, actions, action_status: m.action_status || '', created_at: m.created_at, is_system: true };
+      }));
+    }
     if (String(input.peer) === 'uzfps_ai') {
       const { results } = await env.DB.prepare('SELECT * FROM ai_messages WHERE user_id = ? ORDER BY id DESC LIMIT 80').bind(user.id).all();
       return ok((results || []).reverse().map(m => ({ ...m, sender_id: m.role === 'user' ? user.id : 0, is_ai: true })));
@@ -807,17 +956,8 @@ async function handleApi(request, env) {
       return ok({ mentors: (mentors.results || []).map(pubMentor), materials: (mats.results || []).map(m => ({ ...pubMaterial(m), content: m.content.slice(0, 1500) })) });
     }
     if (action === 'admin.decide') {
-      const approve = !!input.approve, status = approve ? 'approved' : 'rejected', targetId = int(input.id);
-      if (input.type === 'mentor') {
-        await env.DB.prepare('UPDATE users SET mentor_status = ? WHERE id = ?').bind(status, targetId).run();
-        const m = await env.DB.prepare('SELECT tg_id FROM users WHERE id = ?').bind(targetId).first();
-        if (m?.tg_id) await tgSend(env, m.tg_id, approve ? '🎉 Mentor arizangiz tasdiqlandi!' : 'Mentor arizangiz rad etildi.');
-        return ok({ message: approve ? 'Mentor tasdiqlandi.' : 'Mentor rad etildi.' });
-      }
-      if (input.type === 'mat') {
-        await env.DB.prepare('UPDATE materials SET status = ? WHERE id = ?').bind(status, targetId).run();
-        return ok({ message: approve ? 'Material tasdiqlandi.' : 'Material rad etildi.' });
-      }
+      const result = await applyDecision(env, input.type, int(input.id), !!input.approve);
+      return result.ok ? ok({ message: result.message }) : fail(result.message);
     }
     if (action === 'admin.users') {
       const q = str(input.q, 80);
