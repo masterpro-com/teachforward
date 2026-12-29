@@ -105,6 +105,7 @@ function pubMentor(u) {
     bio: u.bio || '',
     availability: u.availability || '',
     experience: u.experience || '',
+    username: u.username || '',
     mentor_rating: Number(u.mentor_rating || 0),
     mentor_votes: Number(u.mentor_votes || 0)
   };
@@ -442,11 +443,36 @@ async function handleFileRoutes(request, env, url) {
       }
     }
 
+    const rangeHeader = request.headers.get('range');
+    if (rangeHeader) {
+      const m = rangeHeader.match(/bytes=(\d+)-(\d*)/);
+      if (m) {
+        const start = Number(m[1]);
+        const end = m[2] ? Number(m[2]) : undefined;
+        const head = await env.FILES.head(key);
+        if (!head) return new Response('Not found', { status: 404 });
+        const total = head.size;
+        const last = end !== undefined ? Math.min(end, total - 1) : total - 1;
+        if (start >= total || start > last) return new Response('Range Not Satisfiable', { status: 416 });
+        const obj = await env.FILES.get(key, { range: { offset: start, length: last - start + 1 } });
+        if (!obj) return new Response('Not found', { status: 404 });
+        const headers = new Headers();
+        obj.writeHttpMetadata(headers);
+        headers.set('etag', obj.httpEtag);
+        headers.set('accept-ranges', 'bytes');
+        headers.set('content-range', `bytes ${start}-${last}/${total}`);
+        headers.set('content-length', String(last - start + 1));
+        headers.set('cache-control', isPublic ? 'public, max-age=31536000, immutable' : 'private, max-age=3600');
+        return new Response(obj.body, { status: 206, headers });
+      }
+    }
     const obj = await env.FILES.get(key);
     if (!obj) return new Response('Not found', { status: 404 });
     const headers = new Headers();
     obj.writeHttpMetadata(headers);
     headers.set('etag', obj.httpEtag);
+    headers.set('accept-ranges', 'bytes');
+    headers.set('content-length', String(obj.size));
     headers.set('cache-control', isPublic ? 'public, max-age=31536000, immutable' : 'private, max-age=3600');
     return new Response(obj.body, { headers });
   }

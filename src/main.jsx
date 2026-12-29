@@ -521,6 +521,78 @@ function ChatsPage({ cx, peerParam }) {
   );
 }
 
+function MentorProfilePage({ cx, id }) {
+  const [data, setData] = useState(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    setData(null); setMissing(false);
+    cx.call('mentor.profile', { mentor_id: id }).then(r => {
+      if (r) setData(r);
+      else setMissing(true);
+    });
+  }, [id]);
+  if (missing) return <Card title="Mentor topilmadi" icon={faGraduationCap}><p className="muted">Bu mentor profili mavjud emas yoki tasdiqlanmagan.</p><Btn soft onClick={() => cx.go('mentors')}>Mentorlar ro‘yxati</Btn></Card>;
+  if (!data) return <Card><p className="muted">Yuklanmoqda…</p></Card>;
+  const m = data.mentor || {};
+  return (
+    <>
+      <Card>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+          {m.avatar_url
+            ? <img className="chat-av" style={{ width: 68, height: 68 }} src={m.avatar_url} alt="" />
+            : <span className="chat-av sys" style={{ width: 68, height: 68, fontSize: 24 }}>{(m.name || 'M')[0]}</span>}
+          <div>
+            <h2 style={{ margin: 0 }}>{m.name}</h2>
+            <small className="muted">
+              {m.username ? `@${m.username} · ` : ''}
+              {m.grade ? `${m.grade}-sinf · ` : ''}
+              ⭐ {m.mentor_rating || 0} ({m.mentor_votes || 0} ta baho)
+            </small>
+          </div>
+        </div>
+        {m.topics && <p style={{ marginTop: 12 }}><b>Fanlar:</b> {m.topics}</p>}
+        {m.bio && <p className="prewrap">{m.bio}</p>}
+        {m.experience && <p className="prewrap"><b>Tajriba:</b> {m.experience}</p>}
+        {m.availability && <p className="prewrap"><b>Bo‘sh vaqt:</b> {m.availability}</p>}
+        <div className="actions" style={{ marginTop: 12 }}>
+          {!data.is_self && <Btn icon={faComments} onClick={() => cx.go('chats', { peer: m.id })}>Xabar yozish</Btn>}
+          {m.username && <Btn soft onClick={() => cx.go('handle', { username: m.username })}>@{m.username}</Btn>}
+          <Btn soft onClick={() => cx.go('mentors')}>← Mentorlar</Btn>
+        </div>
+      </Card>
+      {(data.certificates || []).length > 0 && (
+        <Card title="Sertifikatlar" icon={faCertificate}>
+          <div className="tf-grid">
+            {data.certificates.map(c => (
+              <article className="item" key={c.id}>
+                {c.image_url && <img src={c.image_url} alt={c.title} style={{ width: '100%', borderRadius: 10, marginBottom: 8, maxHeight: 220, objectFit: 'cover' }} />}
+                <b>{c.title}</b>
+                <p className="muted" style={{ margin: '4px 0' }}>{[c.issuer, c.year].filter(Boolean).join(' · ')}</p>
+                {c.link && <a className="btn soft" href={c.link} target="_blank" rel="noreferrer"><I icon={faLink} /> Sertifikat havolasi</a>}
+              </article>
+            ))}
+          </div>
+        </Card>
+      )}
+      <Card title="Mentor materiallari" icon={faBook}>
+        {(data.materials || []).length === 0 ? (
+          <p className="muted">Hozircha tasdiqlangan materiallar yo‘q.</p>
+        ) : (
+          <div className="tf-grid">
+            {data.materials.map(mat => (
+              <article className="item" key={mat.id} onClick={() => cx.go('material', { id: mat.id })}>
+                <b>{mat.title}</b>
+                <p className="muted">{mat.subject || mat.category || 'Material'}</p>
+                <small>{mat.price > 0 ? `${mat.price} ⭐` : 'Bepul'} · 👁 {mat.views}</small>
+              </article>
+            ))}
+          </div>
+        )}
+      </Card>
+    </>
+  );
+}
+
 function MediaPage({ cx }) {
   const [kind, setKind] = useState('all');
   const [items, setItems] = useState([]);
@@ -669,6 +741,7 @@ function AdminPage({ cx }) {
   const [mdForm, setMdForm] = useState({ title: '', description: '', kind: 'video', source_type: 'youtube', external_url: '', r2_key: '', file_name: '', mime_type: '', file_size: 0, category: '' });
   const [uploading, setUploading] = useState(false);
   const load = () => {
+    setData(null);
     const action = sub === 'ai-tools' ? 'owner.ai.keys'
       : sub === 'broadcast' ? 'broadcast.list'
       : sub === 'media' ? 'media.list'
@@ -740,16 +813,24 @@ function AdminPage({ cx }) {
               setUploading(true);
               try {
                 const up = await uploadToR2(file, 'media');
-                setMdForm(x => ({ ...x, r2_key: up.key, file_name: up.file_name, mime_type: up.mime_type, file_size: up.file_size }));
-                cx.say(`Yuklandi: ${up.file_name}`);
+                const autoTitle = up.file_name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+                const guessedKind = /^video\//i.test(up.mime_type) ? 'video' : /^audio\//i.test(up.mime_type) ? 'audio' : 'document';
+                setMdForm(x => ({ ...x, title: x.title || autoTitle, kind: x.kind || guessedKind, r2_key: up.key, file_name: up.file_name, mime_type: up.mime_type, file_size: up.file_size }));
+                cx.say('Fayl tayyor! Endi «Joylashtirish» tugmasini bosing.');
               } catch (err) { cx.setError(err.message); }
               finally { setUploading(false); }
             }} />{mdForm.file_name && <small className="muted">{mdForm.file_name} ({prettySize(mdForm.file_size)})</small>}</label>
           )}
-          <Btn icon={faFloppyDisk} disabled={uploading} onClick={async () => {
-            const r = await cx.call('admin.media.save', mdForm);
-            if (r) { cx.say(r.message); setMdForm({ title: '', description: '', kind: 'video', source_type: 'youtube', external_url: '', r2_key: '', file_name: '', mime_type: '', file_size: 0, category: '' }); load(); }
-          }}>{uploading ? 'Yuklanmoqda…' : 'Joylashtirish'}</Btn>
+          <div className="actions">
+            <Btn icon={faFloppyDisk} disabled={uploading} onClick={async () => {
+              if (!mdForm.title.trim()) return cx.setError('Media sarlavhasini kiriting.');
+              if (mdForm.source_type === 'r2' && !mdForm.r2_key) return cx.setError('Avval fayl yuklang.');
+              if (mdForm.source_type !== 'r2' && !mdForm.external_url.trim()) return cx.setError('Havolani kiriting.');
+              const r = await cx.call('admin.media.save', mdForm);
+              if (r) { cx.say(r.message); setMdForm({ title: '', description: '', kind: 'video', source_type: 'youtube', external_url: '', r2_key: '', file_name: '', mime_type: '', file_size: 0, category: '' }); load(); }
+            }}>{uploading ? 'Fayl yuklanmoqda…' : 'Joylashtirish'}</Btn>
+            <Btn soft icon={faCirclePlay} onClick={() => cx.go('media')}>Media bo‘limini ochish</Btn>
+          </div>
           <div className="list" style={{ marginTop: 14 }}>
             {(Array.isArray(data) ? data : []).map(m => (
               <div className="row" key={m.id}><span><b>{m.title}</b> <small>· {m.kind} · {m.source_type}</small></span><Btn soft danger icon={faTrash} onClick={async () => { await cx.call('admin.media.delete', { id: m.id }); load(); }} /></div>
@@ -857,6 +938,7 @@ function App() {
     handle: <PublicProfilePage cx={cx} username={route.p.username} />,
     news: <SimpleListPage cx={cx} title="Yangiliklar" icon={faBullhorn} action="news.list" render={n => <article className="item" key={n.id}><p className="prewrap">{n.text}</p><small>{String(n.created_at || '').slice(0, 10)}</small></article>} />,
     mentors: <SimpleListPage cx={cx} title="Mentorlar" icon={faGraduationCap} action="mentors.list" render={m => <article className="item" key={m.id} onClick={() => go('mentor', { id: m.id })}><b>{m.name}</b><p>{m.topics}</p><small>⭐ {m.mentor_rating} ({m.mentor_votes})</small></article>} />,
+    mentor: <MentorProfilePage cx={cx} id={route.p.id} />,
     market: <MarketPage cx={cx} />,
     material: <MaterialView cx={cx} id={route.p.id} />,
     chats: <ChatsPage cx={cx} peerParam={route.p.peer} />,
