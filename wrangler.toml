@@ -1,0 +1,44 @@
+name = "teachforward-online"
+main = "worker/index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Workers Static Assets — statik React/Vite sayt Worker request limitini sarflamaydi
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# Cloudflare D1 (SQLite)
+[[d1_databases]]
+binding = "DB"
+database_name = "teachforward-file"
+database_id = "ab030233-33e3-4d17-b41a-56f676ac4d7c"
+
+# Cloudflare R2 (avatar, sertifikat, chat rasmlari, materiallar)
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "teachforward-files"
+
+# Ixtiyoriy: kam o'zgaradigan kesh (reyting, kategoriya, sozlamalar)
+# [[kv_namespaces]]
+# binding = "CACHE"
+# id = "REPLACE_WITH_KV_ID"
+
+# Bepul Cron Trigger: har 10 daqiqada eslatmalar va tozalash
+[triggers]
+crons = ["*/10 * * * *"]
+
+[vars]
+APP_URL = "https://teachforward.online"
+BOT_USERNAME = "TheTeachForwardBot"
+OWNER_TG_ID = "7714708374"
+OWNER_EMAIL = "toshpolatovm71@gmail.com"
+GOOGLE_CLIENT_ID = "373894890673-gctrucmheg0em1bf1o5ki596q7es4a35.apps.googleusercontent.com"
+
+# Secretlar wrangler secret put bilan qo'yiladi:
+# wrangler secret put GOOGLE_CLIENT_SECRET
+# wrangler secret put BOT_TOKEN
+# wrangler secret put SESSION_SECRET
+# wrangler secret put TG_WEBHOOK_SECRET

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#101827" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="description" content="TeachForward.online — o‘quvchilar va mentorlar uchun ta’lim platformasi, materiallar marketi va UzFPS AI yordamchisi." />
+  <title>TeachForward.online — Ta’lim platformasi</title>
+  <style>
+    html,body{margin:0;min-height:100%;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f4f7fb;color:#20304d}
+    #root{min-height:100dvh}
+    .startup-screen{min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:12px;padding:24px;text-align:center;box-sizing:border-box}
+    .startup-logo{width:58px;height:58px;display:grid;place-items:center;border-radius:18px;background:linear-gradient(140deg,#7185ff,#2ab2ad);color:white;font-weight:900;font-size:20px;box-shadow:0 12px 30px #5369df30}
+    .startup-spinner{width:22px;height:22px;border:3px solid #dbe3f5;border-top-color:#5369df;border-radius:50%;animation:spin .8s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    @media(prefers-color-scheme:dark){html,body{background:#0c1423;color:#e7edf8}.startup-spinner{border-color:#2b3850;border-top-color:#9eacff}}
+  </style>
+</head>
+<body>
+  <div id="root"><div class="startup-screen"><div class="startup-logo">TF</div><h1>TeachForward.online</h1><div class="startup-spinner" aria-label="Yuklanmoqda"></div></div></div>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+</html>
