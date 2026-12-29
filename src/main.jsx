@@ -6,7 +6,7 @@ import {
   faChartLine, faShieldHalved, faPaperPlane, faFloppyDisk, faArrowRight, faStar,
   faCircleInfo, faBars, faXmark, faCheck, faRotate, faFileLines, faKey, faTrash,
   faPen, faCertificate, faBullhorn, faBan, faDownload, faBook, faComments, faEye,
-  faRobot, faRightFromBracket, faRightToBracket, faCirclePlay, faAt, faWallet, faUpload, faLink
+  faRobot, faRightFromBracket, faRightToBracket, faCirclePlay, faAt, faWallet, faUpload, faLink, faImage, faShareNodes
 } from '@fortawesome/free-solid-svg-icons';
 import './style.css';
 import { apiCall, fetchMe, loginWithTelegram, logout, prettySize, uploadToR2 } from './lib/api.js';
@@ -27,13 +27,14 @@ const NAV = [
   ['admin', faShieldHalved, 'Admin']
 ];
 
-const PUBLIC_TABS = new Set(['home', 'media', 'news', 'mentors', 'mentor', 'market', 'material', 'search', 'about', 'handle']);
+const PUBLIC_TABS = new Set(['home', 'media', 'mediaView', 'news', 'mentors', 'mentor', 'market', 'material', 'search', 'about', 'handle']);
 
 function parseRoute() {
   const parts = window.location.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
   const tab = parts[0] || 'home';
   const id = parts[1] || '';
   if (tab.startsWith('@') && tab.length > 1) return { tab: 'handle', p: { username: tab.slice(1) } };
+  if (tab === 'media' && id) return { tab: 'mediaView', p: { id } };
   if (tab === 'material' && id) return { tab: 'material', p: { id } };
   if (tab === 'mentor' && id) return { tab: 'mentor', p: { id } };
   if (tab === 'chats' && id) return { tab: 'chats', p: { peer: id } };
@@ -43,6 +44,7 @@ function parseRoute() {
 function buildPath(tab, p = {}) {
   if (tab === 'home') return '/';
   if (tab === 'handle' && p.username) return `/@${String(p.username).replace(/^@+/, '')}`;
+  if (tab === 'mediaView' && p.id) return `/media/${p.id}`;
   if (tab === 'material' && p.id) return `/material/${p.id}`;
   if (tab === 'mentor' && p.id) return `/mentor/${p.id}`;
   if (tab === 'chats' && p.peer) return `/chats/${p.peer}`;
@@ -287,6 +289,25 @@ function MaterialView({ cx, id }) {
   );
 }
 
+function MentionText({ text, go, className = 'prewrap' }) {
+  const s = String(text || '');
+  const parts = s.split(/((?:^|[\s(])@[a-zA-Z0-9_]{4,20})/g);
+  return (
+    <span className={className}>
+      {parts.map((part, i) => {
+        const m = part.match(/^([\s(]?)(@([a-zA-Z0-9_]{4,20}))$/);
+        if (!m) return <React.Fragment key={i}>{part}</React.Fragment>;
+        return (
+          <React.Fragment key={i}>
+            {m[1]}
+            <button type="button" className="mention-link" onClick={e => { e.stopPropagation(); go('handle', { username: m[3].toLowerCase() }); }}>{m[2]}</button>
+          </React.Fragment>
+        );
+      })}
+    </span>
+  );
+}
+
 function VerifiedBadge() {
   return (
     <span className="tf-verified" title="Tasdiqlangan rasmiy akkaunt" aria-label="Tasdiqlangan">
@@ -402,11 +423,11 @@ function ChatsPage({ cx, peerParam }) {
   };
 
   const renderAvatar = u => {
+    if (u.avatar_url) return <img className="chat-av" src={u.avatar_url} alt="" />;
     if (u.is_system) return <span className="chat-av sys">TF</span>;
     if (u.is_channel) return <span className="chat-av chan"><I icon={faBullhorn} /></span>;
     if (u.is_wallet) return <span className="chat-av wallet"><I icon={faWallet} /></span>;
     if (u.is_ai) return <span className="chat-av ai">AI</span>;
-    if (u.avatar_url) return <img className="chat-av" src={u.avatar_url} alt="" />;
     return <span className="chat-av">{(u.name || 'U')[0]}</span>;
   };
 
@@ -468,7 +489,7 @@ function ChatsPage({ cx, peerParam }) {
                     <div className={`tf-bubble ${mine ? 'mine' : ''} ${isReadOnly ? 'sys-card' : ''} ${aiReply ? 'ai-card' : ''}`}>
                       {isReadOnly && m.title && <div className="tf-sys-title">{m.title}</div>}
                       {m.image_url && <img className="chat-image" src={m.image_url} alt="" loading="lazy" />}
-                      <div className="tf-bubble-body">{aiReply ? <AIFormattedText value={text} /> : <span className="prewrap">{text}</span>}</div>
+                      <div className="tf-bubble-body">{aiReply ? <AIFormattedText value={text} /> : <MentionText text={text} go={cx.go} />}</div>
                       {isSys && m.action_status && <div className="tf-sys-status">{m.action_status}</div>}
                       {isSys && !m.action_status && Array.isArray(m.actions) && m.actions.length > 0 && (
                         <div className="tf-sys-actions">
@@ -611,37 +632,83 @@ function MediaPage({ cx }) {
       </Card>
       {loading && <Card><p className="muted">Yuklanmoqda…</p></Card>}
       {!loading && items.length === 0 && <Card><p className="muted">Hozircha media joylanmagan.</p></Card>}
-      <div className="tf-grid">
+      <div className="tf-grid media-grid">
         {items.map(m => (
-          <section className="card media-card" key={m.id}>
-            <div className="media-head">
-              <span className="chip active">{m.kind}</span>
+          <article className="card media-tile" key={m.id} onClick={() => cx.go('mediaView', { id: m.id })}>
+            <div className="media-thumb">
+              {m.thumbnail_url ? <img src={m.thumbnail_url} alt={m.title} loading="lazy" /> : <div className="media-thumb-ph"><I icon={faCirclePlay} /></div>}
+              <span className="media-badge">{m.kind}</span>
+            </div>
+            <h4 className="media-tile-title">{m.title}</h4>
+            <div className="media-foot">
+              <small className="tf-chat-name"><b>Media</b> <VerifiedBadge /></small>
               <small className="muted"><I icon={faEye} /> {m.views}</small>
             </div>
-            <h3 style={{ margin: '8px 0 4px' }}>{m.title}</h3>
-            {m.description && <p className="muted prewrap" style={{ marginTop: 0 }}>{m.description}</p>}
-            {m.source_type === 'youtube' && m.embed_url && (
-              <div className="media-frame"><iframe src={m.embed_url} title={m.title} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen /></div>
-            )}
-            {m.source_type === 'r2' && m.kind === 'video' && m.file_url && (
-              <video className="media-video" controls preload="metadata" src={m.file_url} />
-            )}
-            {m.source_type === 'r2' && (m.kind === 'audio' || m.kind === 'podcast') && m.file_url && (
-              <audio className="media-audio" controls preload="metadata" src={m.file_url} />
-            )}
-            {m.source_type === 'r2' && m.kind === 'document' && m.file_url && (
-              <a className="btn soft" href={m.file_url} target="_blank" rel="noreferrer"><I icon={faDownload} /> {m.file_name || 'Hujjatni ochish'}</a>
-            )}
-            {m.source_type === 'external' && m.external_url && (
-              <a className="btn soft" href={m.external_url} target="_blank" rel="noreferrer"><I icon={faLink} /> Media havolasini ochish</a>
-            )}
-            <div className="media-foot">
-              <small className="tf-chat-name"><b>Media</b> <VerifiedBadge /> · @media</small>
-              <small className="muted">{String(m.created_at || '').slice(0, 10)}</small>
-            </div>
-          </section>
+          </article>
         ))}
       </div>
+    </>
+  );
+}
+
+function MediaWatchPage({ cx, id }) {
+  const [item, setItem] = useState(null);
+  const [more, setMore] = useState([]);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    setItem(null); setMissing(false);
+    cx.call('media.view', { id }).then(r => { if (r) setItem(r); else setMissing(true); });
+    cx.call('media.list', { kind: 'all' }).then(r => r && setMore((r || []).filter(x => String(x.id) !== String(id)).slice(0, 8)));
+  }, [id]);
+  if (missing) return <Card title="Media topilmadi" icon={faCirclePlay}><Btn soft onClick={() => cx.go('media')}>← Media</Btn></Card>;
+  if (!item) return <Card><p className="muted">Yuklanmoqda…</p></Card>;
+  const share = () => {
+    const url = `${window.location.origin}/media/${item.id}`;
+    navigator.clipboard?.writeText(url).then(() => cx.say('Havola nusxalandi!')).catch(() => cx.say(url));
+  };
+  return (
+    <>
+      <Card>
+        {item.source_type === 'youtube' && item.embed_url && (
+          <div className="media-frame"><iframe src={item.embed_url} title={item.title} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen /></div>
+        )}
+        {item.source_type === 'r2' && item.kind === 'video' && item.file_url && (
+          <video className="media-video" controls preload="metadata" src={item.file_url} />
+        )}
+        {item.source_type === 'r2' && (item.kind === 'audio' || item.kind === 'podcast') && item.file_url && (
+          <audio className="media-audio" controls preload="metadata" src={item.file_url} />
+        )}
+        {item.source_type === 'r2' && item.kind === 'document' && item.file_url && (
+          <a className="btn" href={item.file_url} target="_blank" rel="noreferrer"><I icon={faDownload} /> {item.file_name || 'Hujjatni ochish'}</a>
+        )}
+        {item.source_type === 'external' && item.external_url && (
+          <a className="btn" href={item.external_url} target="_blank" rel="noreferrer"><I icon={faLink} /> Havolani ochish</a>
+        )}
+        <h2 style={{ margin: '12px 0 6px' }}>{item.title}</h2>
+        <div className="media-watch-meta">
+          <button type="button" className="link-inline" onClick={() => cx.go('handle', { username: 'media' })}><b>Media</b> <VerifiedBadge /> (@media)</button>
+          <small className="muted"><I icon={faEye} /> {item.views} · {String(item.created_at || '').slice(0, 10)}</small>
+          <Btn soft icon={faShareNodes} onClick={share}>Ulashish</Btn>
+          <Btn soft onClick={() => cx.go('media')}>← Barchasi</Btn>
+        </div>
+        {item.description && <div className="media-desc"><MentionText text={item.description} go={cx.go} /></div>}
+      </Card>
+      {more.length > 0 && (
+        <Card title="Boshqa media" icon={faCirclePlay}>
+          <div className="tf-grid media-grid">
+            {more.map(m => (
+              <article className="card media-tile" key={m.id} onClick={() => cx.go('mediaView', { id: m.id })}>
+                <div className="media-thumb">
+                  {m.thumbnail_url ? <img src={m.thumbnail_url} alt={m.title} loading="lazy" /> : <div className="media-thumb-ph"><I icon={faCirclePlay} /></div>}
+                  <span className="media-badge">{m.kind}</span>
+                </div>
+                <h4 className="media-tile-title">{m.title}</h4>
+                <small className="muted"><I icon={faEye} /> {m.views}</small>
+              </article>
+            ))}
+          </div>
+        </Card>
+      )}
     </>
   );
 }
@@ -745,6 +812,7 @@ function AdminPage({ cx }) {
     const action = sub === 'ai-tools' ? 'owner.ai.keys'
       : sub === 'broadcast' ? 'broadcast.list'
       : sub === 'media' ? 'media.list'
+      : sub === 'branding' ? 'branding.get'
       : ({ overview: 'admin.overview', pending: 'admin.pending', users: 'admin.users' }[sub] || 'admin.overview');
     cx.call(action).then(r => r && setData(r));
   };
@@ -756,7 +824,7 @@ function AdminPage({ cx }) {
   };
   return (
     <>
-      <Chips options={[['overview', 'Umumiy'], ['pending', 'Tasdiqlash'], ['broadcast', 'Broadcast'], ['media', 'Media'], ['users', 'Foydalanuvchilar'], ...(cx.user?.is_owner ? [['ai-tools', 'AI Tools']] : [])]} value={sub} onChange={setSub} />
+      <Chips options={[['overview', 'Umumiy'], ['pending', 'Tasdiqlash'], ['broadcast', 'Broadcast'], ['media', 'Media'], ['users', 'Foydalanuvchilar'], ...(cx.user?.is_owner ? [['branding', 'Brending'], ['ai-tools', 'AI Tools']] : [])]} value={sub} onChange={setSub} />
       {sub === 'overview' && data && (
         <Card title="Umumiy statistika" icon={faShieldHalved}>
           <div className="stats s3">
@@ -836,6 +904,35 @@ function AdminPage({ cx }) {
               <div className="row" key={m.id}><span><b>{m.title}</b> <small>· {m.kind} · {m.source_type}</small></span><Btn soft danger icon={faTrash} onClick={async () => { await cx.call('admin.media.delete', { id: m.id }); load(); }} /></div>
             ))}
           </div>
+        </Card>
+      )}
+      {sub === 'branding' && cx.user?.is_owner && (
+        <Card title="Platforma va Rasmiy akkauntlar rasmlari" icon={faImage}>
+          <div className="row">
+            <span><b>Platforma OG banneri</b><br /><small className="muted">Havola Telegram/WhatsApp’da ulashilganda chiqadi</small></span>
+            <label className="btn soft">Yuklash<input type="file" accept="image/*" hidden onChange={async e => {
+              const file = e.target.files?.[0]; if (!file) return;
+              try { const up = await uploadToR2(file, 'brand'); await cx.call('owner.branding.save', { og_image_key: up.key }); cx.say('OG banner yangilandi!'); load(); }
+              catch (err) { cx.setError(err.message); }
+            }} /></label>
+          </div>
+          {data?.og_image_url && <img src={data.og_image_url} alt="OG" style={{ width: '100%', maxWidth: 360, borderRadius: 10, margin: '8px 0 14px' }} />}
+          {[['teachforward_sys', 'TeachForward ✓ (@teachforward)'], ['wallet_sys', 'Hamyon ✓ (@wallet)'], ['news_channel', 'Rasmiy kanal ✓ (@news)'], ['media_sys', 'Media ✓ (@media)']].map(([slug, label]) => {
+            const av = data?.official?.[slug]?.avatar_url;
+            return (
+              <div className="row" key={slug}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  {av ? <img className="chat-av" src={av} alt="" /> : <span className="chat-av sys">{label[0]}</span>}
+                  <b>{label}</b>
+                </span>
+                <label className="btn soft">Rasm<input type="file" accept="image/*" hidden onChange={async e => {
+                  const file = e.target.files?.[0]; if (!file) return;
+                  try { const up = await uploadToR2(file, 'brand'); await cx.call('owner.branding.save', { slug, avatar_key: up.key }); cx.say(`${label} rasmi yangilandi!`); load(); }
+                  catch (err) { cx.setError(err.message); }
+                }} /></label>
+              </div>
+            );
+          })}
         </Card>
       )}
       {sub === 'ai-tools' && cx.user?.is_owner && (
@@ -935,6 +1032,7 @@ function App() {
   ) : ({
     home: <HomePage cx={cx} />,
     media: <MediaPage cx={cx} />,
+    mediaView: <MediaWatchPage cx={cx} id={route.p.id} />,
     handle: <PublicProfilePage cx={cx} username={route.p.username} />,
     news: <SimpleListPage cx={cx} title="Yangiliklar" icon={faBullhorn} action="news.list" render={n => <article className="item" key={n.id}><p className="prewrap">{n.text}</p><small>{String(n.created_at || '').slice(0, 10)}</small></article>} />,
     mentors: <SimpleListPage cx={cx} title="Mentorlar" icon={faGraduationCap} action="mentors.list" render={m => <article className="item" key={m.id} onClick={() => go('mentor', { id: m.id })}><b>{m.name}</b><p>{m.topics}</p><small>⭐ {m.mentor_rating} ({m.mentor_votes})</small></article>} />,

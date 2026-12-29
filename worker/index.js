@@ -13,8 +13,8 @@ import { askUzFPSAI, safeAIKeyRecord } from './ai.js';
 const CATEGORIES = ['Matematika', 'Fizika', 'Kimyo', 'Biologiya', 'Tarix', 'Ona tili', 'Ingliz tili', 'Informatika', 'Imtihonga tayyorgarlik', 'Boshqa'];
 const GRADES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', 'Boshqa'];
 const MAX_PRICE = 10000;
-const ALLOWED_PUBLIC_ACTIONS = new Set(['public.home', 'news.list', 'mentors.list', 'mentor.profile', 'market.list', 'materials.view', 'about', 'search', 'profile.resolve', 'media.list', 'media.view', 'broadcast.list']);
-const PUBLIC_R2_PREFIXES = ['avatars/', 'certs/', 'media/'];
+const ALLOWED_PUBLIC_ACTIONS = new Set(['public.home', 'news.list', 'mentors.list', 'mentor.profile', 'market.list', 'materials.view', 'about', 'search', 'profile.resolve', 'media.list', 'media.view', 'broadcast.list', 'branding.get']);
+const PUBLIC_R2_PREFIXES = ['avatars/', 'certs/', 'media/', 'brand/'];
 const RESERVED_USERNAMES = new Set([
   'teachforward', 'teach', 'forward', 'teach_forward', 'tf',
   'wallet', 'hamyon', 'kashelyok',
@@ -26,10 +26,18 @@ const RESERVED_USERNAMES = new Set([
 ]);
 const normalizeUsername = v => String(v || '').trim().toLowerCase().replace(/^@+/, '');
 const isValidUsername = u => /^[a-z0-9_]{4,20}$/.test(u);
-function toYouTubeEmbed(url) {
+function toYouTubeId(url) {
   const s = String(url || '').trim();
   const m = s.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([A-Za-z0-9_-]{11})/);
-  return m ? `https://www.youtube.com/embed/${m[1]}` : '';
+  return m ? m[1] : '';
+}
+function toYouTubeEmbed(url) {
+  const id = toYouTubeId(url);
+  return id ? `https://www.youtube.com/embed/${id}` : '';
+}
+function toYouTubeThumb(url) {
+  const id = toYouTubeId(url);
+  return id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : '';
 }
 
 const nowIso = () => new Date().toISOString();
@@ -124,6 +132,7 @@ function pubMaterial(m) {
     purchases: Number(m.purchases || 0),
     status: m.status,
     kind: m.kind || 'text',
+    author_type: m.author_type || 'user',
     created_at: m.created_at
   };
 }
@@ -323,6 +332,8 @@ async function handleAuthRoutes(request, env, url) {
         const res = await env.DB.prepare(
           'INSERT INTO users (google_id, email, name, first_name, last_name, created_at) VALUES (?, ?, ?, ?, ?, ?)'
         ).bind(googleId, email, fullName, firstName, lastName, nowIso()).run();
+        const autoUname = `user${1000 + Number(res.meta.last_row_id)}`;
+        await env.DB.prepare('UPDATE users SET username = ? WHERE id = ?').bind(autoUname, res.meta.last_row_id).run();
         user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(res.meta.last_row_id).first();
       }
       if (user.is_banned) return Response.redirect(`${appUrl}/?auth_error=banned`, 302);
@@ -366,11 +377,14 @@ async function handleAuthRoutes(request, env, url) {
     if (!user) {
       const res = await env.DB.prepare(
         'INSERT INTO users (tg_id, name, first_name, last_name, username, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-      ).bind(tgId, fullName, firstName, lastName, username, nowIso()).run();
+      ).bind(tgId, fullName, firstName, lastName, '', nowIso()).run();
+      const autoUname = `user${1000 + Number(res.meta.last_row_id)}`;
+      await env.DB.prepare('UPDATE users SET username = ? WHERE id = ?').bind(autoUname, res.meta.last_row_id).run();
       user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(res.meta.last_row_id).first();
-    } else if (username && username !== user.username) {
-      await env.DB.prepare('UPDATE users SET username = ? WHERE id = ?').bind(username, user.id).run();
-      user.username = username;
+    } else if (!user.username) {
+      const autoUname = `user${1000 + Number(user.id)}`;
+      await env.DB.prepare('UPDATE users SET username = ? WHERE id = ?').bind(autoUname, user.id).run();
+      user.username = autoUname;
     }
     if (user.is_banned) return fail('Hisobingiz vaqtincha cheklangan.', 'BANNED');
 
@@ -395,13 +409,16 @@ async function handleFileRoutes(request, env, url) {
     const file = form.get('file');
     const folder = str(form.get('folder') || 'uploads', 24);
     if (!file || typeof file === 'string') return fail('Fayl tanlanmagan.');
-    const allowedFolders = new Set(['avatars', 'certs', 'chats', 'materials', 'media']);
+    const allowedFolders = new Set(['avatars', 'certs', 'chats', 'materials', 'media', 'brand']);
     const safeFolder = allowedFolders.has(folder) ? folder : 'uploads';
     if (safeFolder === 'materials' && user.mentor_status !== 'approved' && !(await isAdminUser(user, env))) {
       return fail('Material yuklash uchun tasdiqlangan mentor bo‘lishingiz kerak.', 'FORBIDDEN', 403);
     }
     if (safeFolder === 'media' && !(await isAdminUser(user, env))) {
       return fail('Media yuklash faqat admin va owner uchun.', 'FORBIDDEN', 403);
+    }
+    if (safeFolder === 'brand' && !isOwnerUser(user, env)) {
+      return fail('Brend rasmlarini yuklash faqat Owner uchun.', 'FORBIDDEN', 403);
     }
     const maxBytes = (safeFolder === 'materials' || safeFolder === 'media') ? 25 * 1024 * 1024 : 5 * 1024 * 1024;
     if (file.size > maxBytes) return fail(`Fayl hajmi ${Math.round(maxBytes / 1048576)} MB dan oshmasin.`);
@@ -544,6 +561,34 @@ async function handleApi(request, env) {
     });
   }
 
+  if (action === 'branding.get') {
+    const [ogKey, accounts] = await Promise.all([
+      getSetting(env, 'og_image_key', ''),
+      env.DB.prepare('SELECT slug, display_name, primary_username, avatar_key, avatar_color FROM official_accounts').all()
+    ]);
+    const official = {};
+    for (const a of accounts.results || []) {
+      official[a.slug] = { ...a, avatar_url: a.avatar_key ? `/api/files/${a.avatar_key}` : '' };
+    }
+    return ok({ og_image_key: ogKey, og_image_url: ogKey ? `/api/files/${ogKey}` : '', official });
+  }
+
+  if (action === 'owner.branding.save') {
+    if (!owner) return fail('Faqat Owner uchun.', 'FORBIDDEN', 403);
+    if (input.og_image_key !== undefined) {
+      const k = str(input.og_image_key, 260);
+      if (k && !k.startsWith('brand/')) return fail('Brend rasmi kaliti noto‘g‘ri.');
+      await setSetting(env, 'og_image_key', k);
+    }
+    if (input.slug && input.avatar_key !== undefined) {
+      const slug = str(input.slug, 40);
+      const k = str(input.avatar_key, 260);
+      if (k && !k.startsWith('brand/')) return fail('Avatar kaliti noto‘g‘ri.');
+      await env.DB.prepare('UPDATE official_accounts SET avatar_key = ? WHERE slug = ?').bind(k, slug).run();
+    }
+    return ok({ message: 'Brending rasmi saqlandi!' });
+  }
+
   if (action === 'profile.resolve') {
     const uname = normalizeUsername(input.username);
     if (!uname) return fail('Username kiriting.');
@@ -562,7 +607,8 @@ async function handleApi(request, env) {
             verified: true,
             verified_type: oa.verified_type,
             description: oa.description,
-            avatar_color: oa.avatar_color
+            avatar_color: oa.avatar_color,
+            avatar_url: oa.avatar_key ? `/api/files/${oa.avatar_key}` : ''
           });
         }
       }
@@ -616,7 +662,8 @@ async function handleApi(request, env) {
       author_username: 'media',
       author_verified: true,
       file_url: m.r2_key ? `/api/files/${m.r2_key}` : '',
-      embed_url: m.source_type === 'youtube' ? toYouTubeEmbed(m.external_url) : ''
+      embed_url: m.source_type === 'youtube' ? toYouTubeEmbed(m.external_url) : '',
+      thumbnail_url: m.source_type === 'youtube' ? toYouTubeThumb(m.external_url) : ''
     })));
   }
 
@@ -632,7 +679,8 @@ async function handleApi(request, env) {
       author_username: 'media',
       author_verified: true,
       file_url: m.r2_key ? `/api/files/${m.r2_key}` : '',
-      embed_url: m.source_type === 'youtube' ? toYouTubeEmbed(m.external_url) : ''
+      embed_url: m.source_type === 'youtube' ? toYouTubeEmbed(m.external_url) : '',
+      thumbnail_url: m.source_type === 'youtube' ? toYouTubeThumb(m.external_url) : ''
     });
   }
 
@@ -832,9 +880,10 @@ async function handleApi(request, env) {
     let needsNotify = false;
     if (!upd) {
       const status = admin ? 'approved' : 'pending';
+      const authorType = (admin && input.author_type === 'media') ? 'media' : 'user';
       const res = await env.DB.prepare(
-        'INSERT INTO materials (owner_id, title, content, description, subject, category, kind, price, status, search_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      ).bind(user.id, title, content, description, subject, category, newFiles.length ? (content ? 'text_files' : 'files') : 'text', price, status, `${title} ${description}`.slice(0, 2000), nowIso()).run();
+        'INSERT INTO materials (owner_id, title, content, description, subject, category, kind, price, status, search_text, author_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).bind(user.id, title, content, description, subject, category, newFiles.length ? (content ? 'text_files' : 'files') : 'text', price, status, `${title} ${description}`.slice(0, 2000), authorType, nowIso()).run();
       materialId = res.meta.last_row_id;
       needsNotify = !admin;
     } else {
@@ -896,7 +945,9 @@ async function handleApi(request, env) {
     ]);
     return ok({
       material: pubMaterial(m),
-      owner_name: publicName(ou),
+      owner_name: m.author_type === 'media' ? 'Media' : publicName(ou),
+      owner_username: m.author_type === 'media' ? 'media' : (ou?.username || ''),
+      owner_verified: m.author_type === 'media' ? true : isOwnerUser(ou, env),
       access,
       content: owned ? m.content : undefined,
       files: (files.results || []).map(f => ({
@@ -936,13 +987,16 @@ async function handleApi(request, env) {
     if (user.mentor_status === 'approved') roles.push('mentor');
     if (admin) roles.push('admin');
     const ph = roles.map(() => '?').join(',');
-    const [aiLast, sysLast, sysUnread, brLast, brRead] = await Promise.all([
+    const [aiLast, sysLast, sysUnread, brLast, brRead, oaRows] = await Promise.all([
       env.DB.prepare('SELECT body, created_at FROM ai_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1').bind(uid).first(),
       env.DB.prepare('SELECT title, body, created_at FROM system_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1').bind(uid).first(),
       env.DB.prepare("SELECT COUNT(*) as c FROM system_messages WHERE user_id = ? AND (read_at IS NULL OR read_at = '')").bind(uid).first(),
       env.DB.prepare(`SELECT id, title, body, created_at FROM broadcasts WHERE target_role IN (${ph}) ORDER BY id DESC LIMIT 1`).bind(...roles).first(),
-      env.DB.prepare('SELECT last_read_id FROM broadcast_reads WHERE user_id = ?').bind(uid).first()
+      env.DB.prepare('SELECT last_read_id FROM broadcast_reads WHERE user_id = ?').bind(uid).first(),
+      env.DB.prepare('SELECT slug, avatar_key FROM official_accounts').all()
     ]);
+    const oaAv = {};
+    for (const r of oaRows.results || []) oaAv[r.slug] = r.avatar_key ? `/api/files/${r.avatar_key}` : '';
     let newsUnread = 0;
     if (brLast && Number(brLast.id) > Number(brRead?.last_read_id || 0)) {
       const nu = await env.DB.prepare(`SELECT COUNT(*) as c FROM broadcasts WHERE id > ? AND target_role IN (${ph})`).bind(Number(brRead?.last_read_id || 0), ...roles).first();
@@ -964,7 +1018,8 @@ async function handleApi(request, env) {
       created_at: '',
       is_official: true,
       is_wallet: true,
-      verified: true
+      verified: true,
+      avatar_url: oaAv.wallet_sys || ''
     });
     out.unshift({
       id: 'news_channel',
@@ -974,6 +1029,7 @@ async function handleApi(request, env) {
       created_at: brLast?.created_at || '',
       is_channel: true,
       verified: true,
+      avatar_url: oaAv.news_channel || '',
       unread: newsUnread
     });
     out.unshift({
@@ -984,6 +1040,7 @@ async function handleApi(request, env) {
       created_at: sysLast?.created_at || '',
       is_system: true,
       verified: true,
+      avatar_url: oaAv.teachforward_sys || '',
       unread: Number(sysUnread?.c || 0)
     });
     return ok(out);
@@ -1297,6 +1354,81 @@ async function handleScheduled(env) {
   }
 }
 
+
+// ---------- Dynamic Open Graph (Web Preview) via HTMLRewriter ----------
+async function serveHtmlWithOg(request, env, url) {
+  const res = await env.ASSETS.fetch(request);
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('text/html')) return res;
+
+  const appUrl = (env.APP_URL || url.origin).replace(/\/+$/, '');
+  const parts = url.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+  let title = 'TeachForward.online';
+  let description = 'O‘quvchilar va mentorlar uchun peer-mentoring, materiallar, Media va UzFPS AI platformasi.';
+  let image = '';
+
+  try {
+    const ogKey = await getSetting(env, 'og_image_key', '');
+    if (ogKey) image = `${appUrl}/api/files/${ogKey}`;
+
+    if (parts[0] === 'media' && parts[1]) {
+      const m = await env.DB.prepare("SELECT title, description, kind, source_type, external_url FROM media_items WHERE id = ? AND status = 'published'").bind(int(parts[1])).first();
+      if (m) {
+        title = `${m.title} · Media ✓`;
+        description = (m.description || `TeachForward Media (${m.kind})`).slice(0, 200);
+        const ytThumb = m.source_type === 'youtube' ? toYouTubeThumb(m.external_url) : '';
+        if (ytThumb) image = ytThumb;
+      }
+    } else if (parts[0] === 'material' && parts[1]) {
+      const m = await env.DB.prepare("SELECT title, description, subject, price FROM materials WHERE id = ? AND status = 'approved'").bind(int(parts[1])).first();
+      if (m) {
+        title = `${m.title} · TeachForward Market`;
+        description = (m.description || `${m.subject || 'Material'}${m.price > 0 ? ` · ${m.price} Credits` : ' · Bepul'}`).slice(0, 200);
+      }
+    } else if (parts[0] === 'mentor' && parts[1]) {
+      const u = await env.DB.prepare("SELECT first_name, last_name, name, show_last_name, bio, topics, avatar_key FROM users WHERE (id = ? OR tg_id = ?) AND mentor_status = 'approved' AND is_banned = 0").bind(int(parts[1]), int(parts[1])).first();
+      if (u) {
+        title = `${publicName(u)} · TeachForward Mentor`;
+        description = (u.bio || u.topics || 'TeachForward mentori').slice(0, 200);
+        if (u.avatar_key) image = `${appUrl}/api/files/${u.avatar_key}`;
+      }
+    } else if (parts[0] && parts[0].startsWith('@') && parts[0].length > 1) {
+      const uname = normalizeUsername(parts[0]);
+      const alias = await env.DB.prepare('SELECT * FROM username_aliases WHERE alias = ?').bind(uname).first();
+      if (alias?.target_type === 'official') {
+        const oa = await env.DB.prepare('SELECT display_name, description, avatar_key FROM official_accounts WHERE slug = ?').bind(alias.target_id).first();
+        if (oa) {
+          title = `${oa.display_name} ✓ (@${uname})`;
+          description = (oa.description || 'Rasmiy TeachForward akkaunti').slice(0, 200);
+          if (oa.avatar_key) image = `${appUrl}/api/files/${oa.avatar_key}`;
+        }
+      } else {
+        const u = await env.DB.prepare('SELECT first_name, last_name, name, show_last_name, bio, avatar_key FROM users WHERE LOWER(username) = ? AND is_banned = 0').bind(uname).first();
+        if (u) {
+          title = `${publicName(u)} (@${uname}) · TeachForward`;
+          description = (u.bio || 'TeachForward foydalanuvchisi').slice(0, 200);
+          if (u.avatar_key) image = `${appUrl}/api/files/${u.avatar_key}`;
+        }
+      }
+    }
+  } catch {}
+
+  const fullUrl = `${appUrl}${url.pathname}`;
+  return new HTMLRewriter()
+    .on('title', { element(el) { el.setInnerContent(title); } })
+    .on('head', {
+      element(el) {
+        el.append(`<meta property="og:title" content="${esc(title)}">`, { html: true });
+        el.append(`<meta property="og:description" content="${esc(description)}">`, { html: true });
+        el.append(`<meta property="og:type" content="website">`, { html: true });
+        el.append(`<meta property="og:url" content="${esc(fullUrl)}">`, { html: true });
+        el.append(`<meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">`, { html: true });
+        if (image) el.append(`<meta property="og:image" content="${esc(image)}">`, { html: true });
+      }
+    })
+    .transform(res);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1315,7 +1447,7 @@ export default {
       try { return await handleApi(request, env); }
       catch (e) { return fail(e?.message || 'Server xatosi', 'SERVER_ERROR', 500); }
     }
-    return env.ASSETS.fetch(request);
+    return serveHtmlWithOg(request, env, url);
   },
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(handleScheduled(env));
